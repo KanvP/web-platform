@@ -4,9 +4,12 @@ import {
     ArrowDown,
     ArrowUp,
     GripVertical,
+    Image as ImageIcon,
     Pencil,
     Plus,
     Trash2,
+    Upload,
+    X,
 } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import LanguageTabs from '@/components/admin/LanguageTabs.vue';
@@ -41,7 +44,14 @@ defineOptions({
 interface WidgetRow {
     id: number;
     title: string;
-    type: 'html' | 'latest_posts' | 'category_posts' | 'categories' | 'tags';
+    type:
+        | 'html'
+        | 'latest_posts'
+        | 'category_posts'
+        | 'post'
+        | 'image'
+        | 'categories'
+        | 'tags';
     content: string | null;
     translations?: Partial<
         Record<'en' | 'zh' | 'vi', { title?: string; content?: string }>
@@ -51,11 +61,32 @@ interface WidgetRow {
     is_active: boolean;
     limit: number;
     category_id: number | null;
+    post_id: number | null;
+    media_id: number | null;
+    image_url: string | null;
+    link_url: string;
+    caption: string;
+}
+
+interface PostOption {
+    id: number;
+    locale: string;
+    title: string;
+    status: string;
+}
+
+interface MediaOption {
+    id: number;
+    name: string;
+    url: string;
+    alt_text: string | null;
 }
 
 const props = defineProps<{
     widgets: WidgetRow[];
     categories: CategoryTreeOption[];
+    posts: PostOption[];
+    media: MediaOption[];
 }>();
 
 const activeTab = ref<'sidebar' | 'home_main' | 'footer'>('sidebar');
@@ -161,12 +192,17 @@ function moveWidget(index: number, delta: number): void {
     }
 }
 
+const showMediaPicker = ref(false);
+const imagePreview = ref<string | null>(null);
+
 const form = useForm({
     title: '',
     type: 'latest_posts' as
         | 'html'
         | 'latest_posts'
         | 'category_posts'
+        | 'post'
+        | 'image'
         | 'categories'
         | 'tags',
     content: '',
@@ -180,11 +216,42 @@ const form = useForm({
     is_active: true,
     limit: 6,
     category_id: '' as string | number,
+    post_id: '' as string | number,
+    media_id: null as number | null,
+    image_file: null as File | null,
+    link_url: '',
+    caption: '',
 });
+
+function onImageFileChange(event: Event): void {
+    const target = event.target as HTMLInputElement;
+    const file = target.files?.[0] ?? null;
+    form.image_file = file;
+    if (file) {
+        form.media_id = null;
+        imagePreview.value = URL.createObjectURL(file);
+        showMediaPicker.value = false;
+    }
+}
+
+function selectWidgetMedia(item: MediaOption): void {
+    form.media_id = item.id;
+    form.image_file = null;
+    imagePreview.value = item.url;
+    showMediaPicker.value = false;
+}
+
+function clearWidgetImage(): void {
+    form.media_id = null;
+    form.image_file = null;
+    imagePreview.value = null;
+}
 
 function openCreate(): void {
     editingId.value = null;
     formLang.value = 'lo';
+    showMediaPicker.value = false;
+    imagePreview.value = null;
     form.reset();
     form.translations = {
         en: { title: '', content: '' },
@@ -195,6 +262,11 @@ function openCreate(): void {
     form.type = activeTab.value === 'home_main' ? 'category_posts' : 'latest_posts';
     form.limit = 6;
     form.category_id = props.categories[0]?.id ?? '';
+    form.post_id = props.posts[0]?.id ?? '';
+    form.media_id = null;
+    form.image_file = null;
+    form.link_url = '';
+    form.caption = '';
     form.is_active = true;
     form.clearErrors();
     dialogOpen.value = true;
@@ -203,6 +275,7 @@ function openCreate(): void {
 function openEdit(widget: WidgetRow): void {
     editingId.value = widget.id;
     formLang.value = 'lo';
+    showMediaPicker.value = false;
     form.title = widget.title;
     form.type = widget.type;
     form.content = widget.content ?? '';
@@ -225,12 +298,19 @@ function openEdit(widget: WidgetRow): void {
     form.is_active = widget.is_active;
     form.limit = widget.limit ?? 6;
     form.category_id = widget.category_id ?? '';
+    form.post_id = widget.post_id ?? '';
+    form.media_id = widget.media_id ?? null;
+    form.image_file = null;
+    form.link_url = widget.link_url ?? '';
+    form.caption = widget.caption ?? '';
+    imagePreview.value = widget.image_url ?? null;
     form.clearErrors();
     dialogOpen.value = true;
 }
 
 function submit(): void {
     const options = {
+        forceFormData: true,
         preserveScroll: true,
         onSuccess: () => {
             dialogOpen.value = false;
@@ -243,7 +323,10 @@ function submit(): void {
     };
 
     if (editingId.value) {
-        form.put(`/admin/widgets/${editingId.value}`, options);
+        form.transform((data) => ({
+            ...data,
+            _method: 'put',
+        })).post(`/admin/widgets/${editingId.value}`, options);
     } else {
         form.post('/admin/widgets', options);
     }
@@ -264,6 +347,10 @@ function typeLabel(type: string): string {
             return 'ຂ່າວລ່າສຸດ';
         case 'category_posts':
             return 'ບົດຄວາມຕາມໝວດໝູ່';
+        case 'post':
+            return 'ບົດຄວາມທີ່ເລືອກ';
+        case 'image':
+            return 'ຮູບພາບ / ແບນເນີ';
         case 'categories':
             return 'ໝວດໝູ່';
         case 'tags':
@@ -363,7 +450,13 @@ function typeLabel(type: string): string {
                                     </Badge>
                                 </td>
                                 <td class="px-4 py-3 text-muted-foreground">
-                                    {{ widget.type === 'html' ? '—' : widget.limit }}
+                                    {{
+                                        widget.type === 'html' ||
+                                        widget.type === 'post' ||
+                                        widget.type === 'image'
+                                            ? '—'
+                                            : widget.limit
+                                    }}
                                 </td>
                                 <td class="px-4 py-3 text-muted-foreground">
                                     {{ widget.sort_order }}
@@ -432,7 +525,7 @@ function typeLabel(type: string): string {
         </Card>
 
         <Dialog v-model:open="dialogOpen">
-            <DialogContent>
+            <DialogContent class="max-h-[90vh] overflow-y-auto sm:max-w-lg">
                 <DialogHeader>
                     <DialogTitle>
                         {{ editingId ? 'ແກ້ໄຂວິດເຈັດ' : 'ເພີ່ມວິດເຈັດໃໝ່' }}
@@ -489,6 +582,8 @@ function typeLabel(type: string): string {
                             >
                                 <option value="latest_posts">ຂ່າວລ່າສຸດ</option>
                                 <option value="category_posts">ບົດຄວາມຕາມໝວດໝູ່</option>
+                                <option value="post">ບົດຄວາມທີ່ເລືອກ</option>
+                                <option value="image">ຮູບພາບ / ແບນເນີ</option>
                                 <option value="categories">ໝວດໝູ່</option>
                                 <option value="tags">ແທັກ</option>
                                 <option value="html">HTML ກຳນົດເອງ</option>
@@ -514,6 +609,127 @@ function typeLabel(type: string): string {
                             </option>
                         </select>
                         <InputError :message="form.errors.category_id" />
+                    </div>
+
+                    <div v-if="form.type === 'post'" class="space-y-2">
+                        <Label for="widget-post">ເລືອກບົດຄວາມ *</Label>
+                        <select
+                            id="widget-post"
+                            v-model="form.post_id"
+                            required
+                            class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                        >
+                            <option value="">— ເລືອກບົດຄວາມ —</option>
+                            <option
+                                v-for="post in posts"
+                                :key="post.id"
+                                :value="post.id"
+                            >
+                                [{{ post.locale.toUpperCase() }}] {{ post.title }}
+                            </option>
+                        </select>
+                        <InputError :message="form.errors.post_id" />
+                    </div>
+
+                    <div v-if="form.type === 'image'" class="space-y-3">
+                        <Label>ຮູບພາບ / ແບນເນີ *</Label>
+
+                        <div
+                            v-if="imagePreview"
+                            class="relative overflow-hidden rounded-lg border border-border"
+                        >
+                            <img
+                                :src="imagePreview"
+                                alt="Preview"
+                                class="max-h-48 w-full object-cover"
+                            />
+                            <button
+                                type="button"
+                                class="absolute top-2 right-2 rounded-full bg-black/70 p-1 text-white hover:bg-black"
+                                title="ລຶບຮູບ"
+                                @click="clearWidgetImage"
+                            >
+                                <X class="h-4 w-4" />
+                            </button>
+                        </div>
+
+                        <div class="flex flex-wrap gap-2">
+                            <label
+                                class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 py-2 text-xs font-medium hover:bg-muted"
+                            >
+                                <Upload class="h-3.5 w-3.5" />
+                                ອັບໂຫຼດຮູບໃໝ່
+                                <input
+                                    type="file"
+                                    accept="image/*"
+                                    class="hidden"
+                                    @change="onImageFileChange"
+                                />
+                            </label>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                @click="showMediaPicker = !showMediaPicker"
+                            >
+                                <ImageIcon class="mr-1.5 h-3.5 w-3.5" />
+                                ເລືອກຈາກຄັງສື່ ({{ media.length }})
+                            </Button>
+                        </div>
+                        <InputError :message="form.errors.image_file" />
+
+                        <div
+                            v-if="showMediaPicker"
+                            class="rounded-lg border border-border p-2"
+                        >
+                            <div
+                                v-if="media.length > 0"
+                                class="grid max-h-44 grid-cols-4 gap-2 overflow-y-auto"
+                            >
+                                <button
+                                    v-for="item in media"
+                                    :key="item.id"
+                                    type="button"
+                                    class="overflow-hidden rounded-md border-2 transition"
+                                    :class="
+                                        form.media_id === item.id
+                                            ? 'border-primary'
+                                            : 'border-transparent hover:border-muted-foreground/40'
+                                    "
+                                    @click="selectWidgetMedia(item)"
+                                >
+                                    <img
+                                        :src="item.url"
+                                        :alt="item.name"
+                                        class="aspect-square w-full object-cover"
+                                    />
+                                </button>
+                            </div>
+                            <p
+                                v-else
+                                class="py-4 text-center text-xs text-muted-foreground"
+                            >
+                                ຍັງບໍ່ມີຮູບພາບໃນຄັງສື່.
+                            </p>
+                        </div>
+
+                        <div class="space-y-1.5">
+                            <Label for="widget-link-url">ລິ້ງປາຍທາງເມື່ອກົດຮູບ (ຖ້າມີ)</Label>
+                            <Input
+                                id="widget-link-url"
+                                v-model="form.link_url"
+                                placeholder="/report ຫຼື ລິ້ງເວັບໄຊ..."
+                            />
+                        </div>
+
+                        <div class="space-y-1.5">
+                            <Label for="widget-caption">ຄຳບັນຍາຍໃຕ້ຮູບ (ຖ້າມີ)</Label>
+                            <Input
+                                id="widget-caption"
+                                v-model="form.caption"
+                                placeholder="ປ້ອນຄຳອະທິບາຍຮູບພາບ..."
+                            />
+                        </div>
                     </div>
 
                     <div v-if="form.type === 'html'" class="space-y-2">
@@ -543,7 +759,14 @@ function typeLabel(type: string): string {
                     />
 
                     <div class="grid grid-cols-2 gap-4">
-                        <div v-if="form.type !== 'html'" class="space-y-2">
+                        <div
+                            v-if="
+                                form.type !== 'html' &&
+                                form.type !== 'post' &&
+                                form.type !== 'image'
+                            "
+                            class="space-y-2"
+                        >
                             <Label for="widget-limit">ຈຳນວນລາຍການ</Label>
                             <Input
                                 id="widget-limit"

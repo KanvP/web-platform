@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Http\Middleware\SetLocale;
 use App\Models\Category;
+use App\Models\Media;
 use App\Models\Menu;
 use App\Models\Post;
 use App\Models\Setting;
@@ -409,6 +410,32 @@ class SiteData
                 $data['category'] = null;
                 $data['posts'] = [];
             }
+        }
+
+        if ($widget->type === 'post') {
+            $postId = (int) ($settings['post_id'] ?? 0);
+            $post = $postId > 0
+                ? Post::query()
+                    ->summaryColumns()
+                    ->published()
+                    ->with(['category', 'cover'])
+                    ->find($postId)
+                : null;
+
+            $data['post'] = $post ? PostPresenter::summary($post) : null;
+        }
+
+        if ($widget->type === 'image') {
+            $mediaId = (int) ($settings['media_id'] ?? 0);
+            $media = $mediaId > 0 ? Media::query()->find($mediaId) : null;
+            $url = $media?->url ?? ($settings['image_url'] ?? null);
+
+            $data['image'] = $url ? [
+                'url' => $url,
+                'alt' => $media?->alt_text ?: $data['title'],
+                'link_url' => $settings['link_url'] ?? null,
+                'caption' => $settings['caption'] ?? null,
+            ] : null;
         }
 
         if ($widget->type === 'categories') {

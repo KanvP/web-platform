@@ -94,11 +94,22 @@ export interface PostDetail extends PostSummary {
 export interface PublicWidget {
     id: number;
     title: string;
-    type: 'html' | 'latest_posts' | 'category_posts' | 'categories' | 'tags';
+    type:
+        | 'html'
+        | 'latest_posts'
+        | 'category_posts'
+        | 'post'
+        | 'image'
+        | 'categories'
+        | 'tags';
     content: string | null;
     settings: {
         limit?: number;
         category_id?: number | null;
+        post_id?: number | null;
+        media_id?: number | null;
+        link_url?: string | null;
+        caption?: string | null;
         [key: string]: unknown;
     };
     category?: {
@@ -106,6 +117,13 @@ export interface PublicWidget {
         name: string;
         color: string | null;
         url: string;
+    } | null;
+    post?: PostSummary | null;
+    image?: {
+        url: string;
+        alt: string;
+        link_url?: string | null;
+        caption?: string | null;
     } | null;
     posts?: PostSummary[];
     categories?: CategorySummary[];

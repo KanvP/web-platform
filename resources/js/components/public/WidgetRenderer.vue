@@ -12,6 +12,11 @@ defineProps<{
 }>();
 
 const { t } = useI18n();
+
+function isExternalUrl(url?: string | null): boolean {
+    if (!url) return false;
+    return /^https?:\/\//i.test(url);
+}
 </script>
 
 <template>
@@ -68,6 +73,72 @@ const { t } = useI18n();
             >
                 {{ t('noPostsInCategory') }}
             </p>
+        </div>
+
+        <div
+            v-else-if="widget.type === 'post'"
+        >
+            <PostCard
+                v-if="widget.post"
+                :post="widget.post"
+                variant="horizontal"
+            />
+            <p
+                v-else
+                class="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground"
+            >
+                {{ t('noPostsInCategory') }}
+            </p>
+        </div>
+
+        <div v-else-if="widget.type === 'image'">
+            <figure
+                v-if="widget.image?.url"
+                class="overflow-hidden rounded-xl border border-border bg-card shadow-xs"
+            >
+                <a
+                    v-if="widget.image.link_url && isExternalUrl(widget.image.link_url)"
+                    :href="widget.image.link_url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="block overflow-hidden"
+                >
+                    <img
+                        :src="widget.image.url"
+                        :alt="widget.image.alt || widget.title"
+                        loading="lazy"
+                        decoding="async"
+                        class="w-full object-cover transition duration-300 hover:scale-[1.02]"
+                    />
+                </a>
+                <Link
+                    v-else-if="widget.image.link_url"
+                    :href="widget.image.link_url"
+                    class="block overflow-hidden"
+                >
+                    <img
+                        :src="widget.image.url"
+                        :alt="widget.image.alt || widget.title"
+                        loading="lazy"
+                        decoding="async"
+                        class="w-full object-cover transition duration-300 hover:scale-[1.02]"
+                    />
+                </Link>
+                <img
+                    v-else
+                    :src="widget.image.url"
+                    :alt="widget.image.alt || widget.title"
+                    loading="lazy"
+                    decoding="async"
+                    class="w-full object-cover"
+                />
+                <figcaption
+                    v-if="widget.image.caption"
+                    class="border-t border-border px-4 py-2.5 text-xs text-muted-foreground"
+                >
+                    {{ widget.image.caption }}
+                </figcaption>
+            </figure>
         </div>
 
         <div
@@ -177,6 +248,90 @@ const { t } = useI18n();
             >
                 {{ t('noPostsShort') }}
             </p>
+        </div>
+
+        <div v-else-if="widget.type === 'post'">
+            <template v-if="widget.post">
+                <Link
+                    v-if="dark"
+                    :href="widget.post.url"
+                    class="block space-y-2 text-sm leading-snug text-slate-300 transition hover:text-white"
+                >
+                    <img
+                        v-if="widget.post.image_url"
+                        :src="widget.post.image_url"
+                        :alt="widget.post.title"
+                        loading="lazy"
+                        decoding="async"
+                        class="aspect-video w-full rounded-lg object-cover"
+                    />
+                    <span class="line-clamp-2 block font-semibold">
+                        {{ widget.post.title }}
+                    </span>
+                    <span
+                        v-if="widget.post.published_label"
+                        class="block text-xs text-slate-400"
+                    >
+                        {{ widget.post.published_label }}
+                    </span>
+                </Link>
+                <PostCard v-else :post="widget.post" />
+            </template>
+            <p v-else class="text-xs text-muted-foreground">
+                ຍັງບໍ່ມີບົດຄວາມ.
+            </p>
+        </div>
+
+        <div v-else-if="widget.type === 'image'">
+            <figure
+                v-if="widget.image?.url"
+                class="overflow-hidden rounded-lg"
+                :class="dark ? 'bg-white/5' : 'border border-border bg-muted/20'"
+            >
+                <a
+                    v-if="widget.image.link_url && isExternalUrl(widget.image.link_url)"
+                    :href="widget.image.link_url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="block overflow-hidden"
+                >
+                    <img
+                        :src="widget.image.url"
+                        :alt="widget.image.alt || widget.title"
+                        loading="lazy"
+                        decoding="async"
+                        class="w-full object-cover transition duration-300 hover:scale-[1.02]"
+                    />
+                </a>
+                <Link
+                    v-else-if="widget.image.link_url"
+                    :href="widget.image.link_url"
+                    class="block overflow-hidden"
+                >
+                    <img
+                        :src="widget.image.url"
+                        :alt="widget.image.alt || widget.title"
+                        loading="lazy"
+                        decoding="async"
+                        class="w-full object-cover transition duration-300 hover:scale-[1.02]"
+                    />
+                </Link>
+                <img
+                    v-else
+                    :src="widget.image.url"
+                    :alt="widget.image.alt || widget.title"
+                    loading="lazy"
+                    decoding="async"
+                    class="w-full object-cover"
+                />
+                <figcaption
+                    v-if="widget.image.caption"
+                    class="px-3 py-2 text-xs"
+                    :class="dark ? 'text-slate-300' : 'text-muted-foreground'"
+                >
+                    {{ widget.image.caption }}
+                </figcaption>
+            </figure>
         </div>
 
         <ul v-else-if="widget.type === 'categories'" class="space-y-2">
