@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Bot, MessageCircle, Send, Sparkles, X } from '@lucide/vue';
-import { nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
+import { useI18n } from '@/lib/i18n';
+import { getCsrfHeaders } from '@/lib/url';
 
 interface ChatMessage {
     role: 'user' | 'assistant';
@@ -9,29 +11,30 @@ interface ChatMessage {
 
 const props = defineProps<{
     enabled: boolean;
-    title: string;
+    title?: string;
 }>();
+
+const { locale, t } = useI18n();
 
 const open = ref(false);
 const input = ref('');
 const loading = ref(false);
 const scrollContainer = ref<HTMLElement | null>(null);
 
+const displayTitle = computed(() => props.title?.trim() || 'AI Assistant');
+
 const messages = ref<ChatMessage[]>([
     {
         role: 'assistant',
-        content:
-            'ສະບາຍດີ! ຂ້ອຍແມ່ນຜູ້ຊ່ວຍ AI ຂອງເວັບໄຊຂ່າວສານ. ທ່ານສາມາດສອບຖາມຂໍ້ມູນຂ່າວສານ ຫຼື ແຈ້ງການຕ່າງໆໄດ້ເລີຍ.',
+        content: t('chatGreeting'),
     },
 ]);
 
-function getCsrfToken(): string {
-    return (
-        document
-            .querySelector('meta[name="csrf-token"]')
-            ?.getAttribute('content') ?? ''
-    );
-}
+watch(locale, () => {
+    if (messages.value.length === 1 && messages.value[0].role === 'assistant') {
+        messages.value[0].content = t('chatGreeting');
+    }
+});
 
 async function scrollToBottom(): Promise<void> {
     await nextTick();
@@ -58,7 +61,7 @@ async function sendMessage(): Promise<void> {
             headers: {
                 'Content-Type': 'application/json',
                 Accept: 'application/json',
-                'X-CSRF-TOKEN': getCsrfToken(),
+                ...getCsrfHeaders(),
             },
             body: JSON.stringify({
                 message: text,
@@ -66,17 +69,31 @@ async function sendMessage(): Promise<void> {
             }),
         });
 
+        if (response.status === 429) {
+            messages.value.push({
+                role: 'assistant',
+                content: t('chatTooManyRequests'),
+            });
+            return;
+        }
+
+        if (!response.ok) {
+            messages.value.push({
+                role: 'assistant',
+                content: t('chatNetworkError'),
+            });
+            return;
+        }
+
         const data = (await response.json()) as { reply?: string };
         messages.value.push({
             role: 'assistant',
-            content:
-                data.reply ||
-                'ຂໍອະໄພ, ບໍ່ສາມາດຮັບຄຳຕອບໄດ້ໃນຂະນະນີ້. ກະລຸນາລອງໃໝ່.',
+            content: data.reply || t('chatNoReply'),
         });
     } catch {
         messages.value.push({
             role: 'assistant',
-            content: 'ເກີດຂໍ້ຜິດພາດໃນການເຊື່ອມຕໍ່. ກະລຸນາລອງໃໝ່ພາຍຫຼັງ.',
+            content: t('chatNetworkError'),
         });
     } finally {
         loading.value = false;
@@ -103,17 +120,17 @@ async function sendMessage(): Promise<void> {
                     </div>
                     <div>
                         <p class="text-sm font-bold leading-tight">
-                            {{ props.title || 'ຜູ້ຊ່ວຍ AI' }}
+                            {{ displayTitle }}
                         </p>
                         <p class="text-[11px] text-white/80">
-                            ພ້ອມໃຫ້ບໍລິການ 24 ຊົ່ວໂມງ
+                            {{ t('chatSubtitle') }}
                         </p>
                     </div>
                 </div>
                 <button
                     type="button"
                     class="rounded-lg p-1.5 text-white/80 transition hover:bg-white/15 hover:text-white"
-                    aria-label="ປິດ"
+                    :aria-label="t('chatCloseLabel')"
                     @click="open = false"
                 >
                     <X class="h-4 w-4" />
@@ -128,7 +145,9 @@ async function sendMessage(): Promise<void> {
                     v-for="(msg, idx) in messages"
                     :key="idx"
                     class="flex"
-                    :class="msg.role === 'user' ? 'justify-end' : 'justify-start'"
+                    :class="
+                        msg.role === 'user' ? 'justify-end' : 'justify-start'
+                    "
                 >
                     <div
                         class="max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap shadow-xs"
@@ -139,7 +158,10 @@ async function sendMessage(): Promise<void> {
                         "
                         :style="
                             msg.role === 'user'
-                                ? { backgroundColor: 'var(--site-primary, #C8102E)' }
+                                ? {
+                                      backgroundColor:
+                                          'var(--site-primary, #C8102E)',
+                                  }
                                 : undefined
                         "
                     >
@@ -147,9 +169,12 @@ async function sendMessage(): Promise<void> {
                     </div>
                 </div>
 
-                <div v-if="loading" class="flex items-center gap-2 text-xs text-muted-foreground">
+                <div
+                    v-if="loading"
+                    class="flex items-center gap-2 text-xs text-muted-foreground"
+                >
                     <Bot class="h-4 w-4 animate-pulse" />
-                    <span>ກຳລັງຄິດຄຳຕອບ...</span>
+                    <span>{{ t('chatThinking') }}</span>
                 </div>
             </div>
 
@@ -160,7 +185,7 @@ async function sendMessage(): Promise<void> {
                 <input
                     v-model="input"
                     type="text"
-                    placeholder="ພິມຄຳຖາມຂອງທ່ານ..."
+                    :placeholder="t('chatPlaceholder')"
                     class="flex-1 rounded-xl border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--site-primary,#C8102E)]/30"
                     :disabled="loading"
                 />
@@ -169,7 +194,7 @@ async function sendMessage(): Promise<void> {
                     :disabled="loading || !input.trim()"
                     class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white transition disabled:opacity-50"
                     style="background-color: var(--site-primary, #C8102E)"
-                    aria-label="ສົ່ງ"
+                    :aria-label="t('chatSendLabel')"
                 >
                     <Send class="h-4 w-4" />
                 </button>
@@ -181,10 +206,11 @@ async function sendMessage(): Promise<void> {
             type="button"
             class="flex h-14 items-center gap-2.5 rounded-full px-5 text-sm font-semibold text-white shadow-lg transition hover:scale-105 hover:shadow-xl"
             style="background-color: var(--site-primary, #C8102E)"
+            :aria-label="t('chatOpenLabel')"
             @click="open = true"
         >
             <MessageCircle class="h-5 w-5" />
-            <span class="hidden sm:inline">{{ props.title || 'ຜູ້ຊ່ວຍ AI' }}</span>
+            <span class="hidden sm:inline">{{ displayTitle }}</span>
         </button>
     </div>
 </template>

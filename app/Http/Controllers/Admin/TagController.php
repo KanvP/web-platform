@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\SetLocale;
 use App\Models\Tag;
 use App\Support\Slugger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -16,13 +18,14 @@ class TagController extends Controller
     public function index(Request $request): Response
     {
         $locale = (string) $request->query('locale', '');
+        $validLocale = in_array($locale, SetLocale::SUPPORTED, true) ? $locale : '';
 
         return Inertia::render('admin/Tags/Index', [
             'filters' => [
-                'locale' => in_array($locale, ['lo', 'en', 'zh', 'vi'], true) ? $locale : '',
+                'locale' => $validLocale,
             ],
             'tags' => Tag::query()
-                ->when(in_array($locale, ['lo', 'en', 'zh', 'vi'], true), fn ($query) => $query->where('locale', $locale))
+                ->when($validLocale !== '', fn ($query) => $query->where('locale', $validLocale))
                 ->withCount('posts')
                 ->ordered()
                 ->get()
@@ -41,7 +44,7 @@ class TagController extends Controller
     public function store(Request $request): RedirectResponse|JsonResponse
     {
         $data = $request->validate([
-            'locale' => ['nullable', 'in:lo,en,zh,vi'],
+            'locale' => ['nullable', Rule::in(SetLocale::SUPPORTED)],
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:1000'],
         ]);
@@ -71,8 +74,10 @@ class TagController extends Controller
 
     public function update(Request $request, Tag $tag): RedirectResponse|JsonResponse
     {
+        $previousLocale = $tag->locale ?? 'lo';
+
         $data = $request->validate([
-            'locale' => ['nullable', 'in:lo,en,zh,vi'],
+            'locale' => ['nullable', Rule::in(SetLocale::SUPPORTED)],
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:1000'],
         ]);
@@ -93,6 +98,18 @@ class TagController extends Controller
         }
 
         $tag->update($payload);
+
+        $newLocale = $tag->locale ?? 'lo';
+        if ($newLocale !== $previousLocale) {
+            $mismatchedPostIds = $tag->posts()
+                ->where('posts.locale', '!=', $newLocale)
+                ->pluck('posts.id')
+                ->all();
+
+            if ($mismatchedPostIds !== []) {
+                $tag->posts()->detach($mismatchedPostIds);
+            }
+        }
 
         if ($request->wantsJson()) {
             return response()->json([

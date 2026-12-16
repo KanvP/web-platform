@@ -4,16 +4,27 @@ namespace App\Models;
 
 use App\Support\SiteData;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 
+/**
+ * @property int $id
+ * @property int|null $parent_id
+ * @property string $name
+ * @property string $slug
+ * @property string|null $description
+ * @property array<string, mixed>|null $translations
+ * @property string|null $color
+ * @property int $sort_order
+ * @property bool $is_active
+ * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
+ */
 class Category extends Model
 {
-    use HasFactory;
-
     protected $fillable = [
         'parent_id',
         'name',
@@ -31,6 +42,9 @@ class Category extends Model
         static::deleted(fn () => SiteData::flushCache());
     }
 
+    /**
+     * @return array<string, string>
+     */
     protected function casts(): array
     {
         return [
@@ -50,29 +64,48 @@ class Category extends Model
             }
         }
 
-        return $this->{$field};
+        $fallback = $this->getAttribute($field);
+
+        return is_string($fallback) ? $fallback : null;
     }
 
+    /**
+     * @return BelongsTo<self, $this>
+     */
     public function parent(): BelongsTo
     {
         return $this->belongsTo(self::class, 'parent_id');
     }
 
+    /**
+     * @return HasMany<self, $this>
+     */
     public function children(): HasMany
     {
         return $this->hasMany(self::class, 'parent_id')->orderBy('sort_order');
     }
 
+    /**
+     * @return HasMany<Post, $this>
+     */
     public function posts(): HasMany
     {
         return $this->hasMany(Post::class);
     }
 
+    /**
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('is_active', true);
     }
 
+    /**
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
     public function scopeOrdered(Builder $query): Builder
     {
         return $query->orderBy('sort_order')->orderBy('name');
@@ -85,6 +118,7 @@ class Category extends Model
      */
     public function descendantIds(): array
     {
+        /** @var array<int, array<int, int>> $childrenByParent */
         $childrenByParent = Cache::remember('site.categories.parents', SiteData::CACHE_TTL_SECONDS, function (): array {
             $map = [];
             foreach (static::query()->get(['id', 'parent_id']) as $cat) {
@@ -95,12 +129,18 @@ class Category extends Model
             return $map;
         });
 
-        $ids = [(int) $this->id];
-        $queue = [(int) $this->id];
+        $startId = (int) $this->id;
+        $ids = [$startId];
+        $visited = [$startId => true];
+        $queue = [$startId];
 
         while ($queue !== []) {
             $current = array_shift($queue);
             foreach ($childrenByParent[$current] ?? [] as $childId) {
+                if (isset($visited[$childId])) {
+                    continue;
+                }
+                $visited[$childId] = true;
                 $ids[] = $childId;
                 $queue[] = $childId;
             }
@@ -116,24 +156,35 @@ class Category extends Model
      */
     public static function treeOptions(): array
     {
-        $all = static::query()
-            ->ordered()
-            ->get(['id', 'name', 'parent_id']);
+        /** @var array<int, array{id: int, name: string, depth: int}> $options */
+        $options = Cache::remember('site.categories.tree_options', SiteData::CACHE_TTL_SECONDS, function (): array {
+            $all = static::query()
+                ->ordered()
+                ->get(['id', 'name', 'parent_id']);
 
-        $byParent = $all->groupBy(fn (Category $category) => $category->parent_id ?? 0);
+            $byParent = $all->groupBy(fn (Category $category) => $category->parent_id ?? 0);
+            $visited = [];
 
-        $flatten = function (int $parentId, int $depth = 0) use (&$flatten, $byParent): array {
-            return $byParent->get($parentId, collect())
-                ->flatMap(function (Category $category) use ($flatten, $depth): array {
-                    return [
-                        ['id' => $category->id, 'name' => $category->name, 'depth' => $depth],
-                        ...$flatten($category->id, $depth + 1),
-                    ];
-                })
-                ->values()
-                ->all();
-        };
+            $flatten = function (int $parentId, int $depth = 0) use (&$flatten, &$visited, $byParent): array {
+                return $byParent->get($parentId, collect())
+                    ->flatMap(function (Category $category) use (&$visited, $flatten, $depth): array {
+                        if (isset($visited[$category->id])) {
+                            return [];
+                        }
+                        $visited[$category->id] = true;
 
-        return $flatten(0);
+                        return [
+                            ['id' => (int) $category->id, 'name' => (string) $category->name, 'depth' => $depth],
+                            ...$flatten((int) $category->id, $depth + 1),
+                        ];
+                    })
+                    ->values()
+                    ->all();
+            };
+
+            return $flatten(0);
+        });
+
+        return $options;
     }
 }

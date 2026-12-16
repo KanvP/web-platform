@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\SetLocale;
 use App\Models\Category;
 use App\Models\Media;
 use App\Models\Post;
@@ -10,12 +11,19 @@ use App\Models\PostAttachment;
 use App\Models\PostImage;
 use App\Models\Tag;
 use App\Support\HtmlSanitizer;
+use App\Support\SafeUrl;
 use App\Support\Slugger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use RuntimeException;
+use Throwable;
 
 class PostController extends Controller
 {
@@ -27,14 +35,15 @@ class PostController extends Controller
             'category_id' => (string) $request->query('category_id', ''),
             'locale' => (string) $request->query('locale', ''),
         ];
+        $escapedQuery = addcslashes($filters['q'], '%_\\');
 
         $posts = Post::query()
             ->select(['id', 'locale', 'category_id', 'user_id', 'cover_media_id', 'title', 'slug', 'status', 'is_featured', 'views', 'published_at', 'created_at'])
-            ->with(['category', 'author', 'cover'])
-            ->when($filters['q'] !== '', fn ($query) => $query->where('title', 'like', '%'.$filters['q'].'%'))
+            ->with(['category:id,name,color', 'author:id,name', 'cover:id,path'])
+            ->when($filters['q'] !== '', fn ($query) => $query->where('title', 'like', '%'.$escapedQuery.'%'))
             ->when(in_array($filters['status'], ['draft', 'published'], true), fn ($query) => $query->where('status', $filters['status']))
             ->when($filters['category_id'] !== '', fn ($query) => $query->where('category_id', (int) $filters['category_id']))
-            ->when(in_array($filters['locale'], ['lo', 'en', 'zh', 'vi'], true), fn ($query) => $query->where('locale', $filters['locale']))
+            ->when(in_array($filters['locale'], SetLocale::SUPPORTED, true), fn ($query) => $query->where('locale', $filters['locale']))
             ->orderByDesc('created_at')
             ->paginate(15)
             ->withQueryString()
@@ -58,6 +67,7 @@ class PostController extends Controller
             ]);
 
         $postStats = Post::query()
+            ->toBase()
             ->selectRaw("COUNT(*) as total, SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END) as published, SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) as draft, COALESCE(SUM(views), 0) as views")
             ->first();
 
@@ -86,23 +96,35 @@ class PostController extends Controller
         $tags = $data['tags'] ?? [];
         unset($data['tags']);
 
-        $post = Post::query()->create([
-            ...$data,
-            'slug' => Slugger::make($data['title'], Post::class),
-            'user_id' => $request->user()?->id,
-            'cover_media_id' => $this->resolveCover($request),
-        ]);
+        $uploadedPaths = [];
 
-        $postLocale = $post->locale ?? 'lo';
-        $validTagIds = Tag::query()
-            ->whereIn('id', $tags)
-            ->where('locale', $postLocale)
-            ->pluck('id')
-            ->all();
+        try {
+            DB::transaction(function () use ($request, $data, $tags, &$uploadedPaths): void {
+                $post = Post::query()->create([
+                    ...$data,
+                    'slug' => Slugger::make($data['title'], Post::class),
+                    'user_id' => $request->user()?->id,
+                    'cover_media_id' => $this->resolveCover($request, null, $uploadedPaths),
+                ]);
 
-        $post->tags()->sync($validTagIds);
-        $this->syncAttachments($request, $post);
-        $this->syncImages($request, $post);
+                $postLocale = $post->locale ?? 'lo';
+                $validTagIds = Tag::query()
+                    ->whereIn('id', $tags)
+                    ->where('locale', $postLocale)
+                    ->pluck('id')
+                    ->all();
+
+                $post->tags()->sync($validTagIds);
+                $this->syncAttachments($request, $post, $uploadedPaths);
+                $this->syncImages($request, $post, $uploadedPaths);
+            });
+        } catch (Throwable $exception) {
+            if ($uploadedPaths !== []) {
+                Storage::disk('public')->delete($uploadedPaths);
+            }
+
+            throw $exception;
+        }
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'ສ້າງບົດຄວາມສຳເລັດແລ້ວ.']);
 
@@ -111,17 +133,17 @@ class PostController extends Controller
 
     public function edit(Post $post): Response
     {
-        $post->load(['attachments.media', 'images.media']);
+        $post->load(['cover', 'tags', 'attachments.media', 'images.media']);
 
         return Inertia::render('admin/Posts/Edit', [
             ...$this->formData(),
             'post' => [
                 ...$post->only([
-                    'id', 'locale', 'title', 'slug', 'body', 'status',
+                    'id', 'locale', 'title', 'slug', 'excerpt', 'body', 'status',
                     'is_featured', 'category_id', 'cover_media_id',
                 ]),
                 'published_at' => $post->published_at?->format('Y-m-d\TH:i'),
-                'tags' => $post->tags()->pluck('tags.id')->all(),
+                'tags' => $post->tags->pluck('id')->all(),
                 'image_url' => $post->cover?->url,
                 'attachments' => $post->attachments->map(fn (PostAttachment $file) => [
                     'id' => $file->id,
@@ -150,24 +172,36 @@ class PostController extends Controller
         $tags = $data['tags'] ?? [];
         unset($data['tags']);
 
-        $post->update([
-            ...$data,
-            'slug' => $post->title === $data['title']
-                ? $post->slug
-                : Slugger::make($data['title'], Post::class, $post->id),
-            'cover_media_id' => $this->resolveCover($request, $post),
-        ]);
+        $uploadedPaths = [];
 
-        $postLocale = $post->locale ?? 'lo';
-        $validTagIds = Tag::query()
-            ->whereIn('id', $tags)
-            ->where('locale', $postLocale)
-            ->pluck('id')
-            ->all();
+        try {
+            DB::transaction(function () use ($request, $post, $data, $tags, &$uploadedPaths): void {
+                $post->update([
+                    ...$data,
+                    'slug' => $post->title === $data['title']
+                        ? $post->slug
+                        : Slugger::make($data['title'], Post::class, $post->id),
+                    'cover_media_id' => $this->resolveCover($request, $post, $uploadedPaths),
+                ]);
 
-        $post->tags()->sync($validTagIds);
-        $this->syncAttachments($request, $post);
-        $this->syncImages($request, $post);
+                $postLocale = $post->locale ?? 'lo';
+                $validTagIds = Tag::query()
+                    ->whereIn('id', $tags)
+                    ->where('locale', $postLocale)
+                    ->pluck('id')
+                    ->all();
+
+                $post->tags()->sync($validTagIds);
+                $this->syncAttachments($request, $post, $uploadedPaths);
+                $this->syncImages($request, $post, $uploadedPaths);
+            });
+        } catch (Throwable $exception) {
+            if ($uploadedPaths !== []) {
+                Storage::disk('public')->delete($uploadedPaths);
+            }
+
+            throw $exception;
+        }
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'ອັບເດດບົດຄວາມສຳເລັດແລ້ວ.']);
 
@@ -176,6 +210,8 @@ class PostController extends Controller
 
     public function destroy(Post $post): RedirectResponse
     {
+        $post->load(['attachments', 'images']);
+
         foreach ($post->attachments as $attachment) {
             if (! $attachment->media_id && $attachment->path) {
                 Storage::disk('public')->delete($attachment->path);
@@ -217,8 +253,9 @@ class PostController extends Controller
     {
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
-            'locale' => ['nullable', 'in:lo,en,zh,vi'],
+            'locale' => ['nullable', Rule::in(SetLocale::SUPPORTED)],
             'category_id' => ['nullable', 'integer', 'exists:categories,id'],
+            'excerpt' => ['nullable', 'string', 'max:1000'],
             'body' => ['nullable', 'string'],
             'status' => ['required', 'in:draft,published'],
             'is_featured' => ['nullable', 'boolean'],
@@ -226,7 +263,7 @@ class PostController extends Controller
             'tags' => ['nullable', 'array'],
             'tags.*' => ['integer', 'exists:tags,id'],
             'cover_media_id' => ['nullable', 'integer', 'exists:media,id'],
-            'cover' => ['nullable', 'image', 'max:5120'],
+            'cover' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp,gif', 'max:5120'],
             'cover_alt' => ['nullable', 'string', 'max:255'],
             'remove_cover' => ['nullable', 'boolean'],
             'attachments' => ['nullable', 'array', 'max:10'],
@@ -236,7 +273,7 @@ class PostController extends Controller
             'remove_attachment_ids' => ['nullable', 'array'],
             'remove_attachment_ids.*' => ['integer'],
             'gallery_images' => ['nullable', 'array', 'max:30'],
-            'gallery_images.*' => ['image', 'max:5120'],
+            'gallery_images.*' => ['image', 'mimes:jpg,jpeg,png,webp,gif', 'max:5120'],
             'gallery_captions' => ['nullable', 'array'],
             'gallery_captions.*' => ['nullable', 'string', 'max:500'],
             'gallery_media_ids' => ['nullable', 'array', 'max:50'],
@@ -267,8 +304,17 @@ class PostController extends Controller
             $data['remove_image_ids'],
         );
 
-        $data['locale'] = $data['locale'] ?? ($post?->locale ?? 'lo');
-        $data['body'] = HtmlSanitizer::clean($data['body'] ?? null);
+        $data['locale'] = $data['locale'] ?? ($post->locale ?? 'lo');
+        $data['body'] = HtmlSanitizer::clean(is_string($data['body'] ?? null) ? $data['body'] : null);
+
+        if (array_key_exists('excerpt', $data)) {
+            $trimmedExcerpt = is_string($data['excerpt']) ? trim($data['excerpt']) : '';
+            $data['excerpt'] = $trimmedExcerpt !== '' ? $trimmedExcerpt : null;
+        } elseif ($post === null && is_string($data['body']) && $data['body'] !== '') {
+            $plain = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($data['body']), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? '');
+            $data['excerpt'] = $plain !== '' ? Str::limit($plain, 220) : null;
+        }
+
         $data['is_featured'] = $request->boolean('is_featured');
         $data['category_id'] = $data['category_id'] ?? null;
         $data['published_at'] = $data['published_at']
@@ -281,25 +327,24 @@ class PostController extends Controller
         return $data;
     }
 
-    protected function resolveCover(Request $request, ?Post $post = null): ?int
+    /**
+     * @param  array<int, string>  $uploadedPaths
+     */
+    protected function resolveCover(Request $request, ?Post $post = null, array &$uploadedPaths = []): ?int
     {
         if ($request->boolean('remove_cover')) {
             return null;
         }
 
-        if ($request->hasFile('cover')) {
-            $file = $request->file('cover');
-            $path = $file->store('media', 'public');
-
-            $media = Media::query()->create([
-                'user_id' => $request->user()?->id,
-                'name' => pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME),
-                'file_name' => $file->getClientOriginalName(),
-                'path' => $path,
-                'mime_type' => $file->getMimeType(),
-                'size' => $file->getSize() ?: 0,
-                'alt_text' => $request->input('cover_alt') ?: null,
-            ]);
+        $file = $request->file('cover');
+        if ($file instanceof UploadedFile) {
+            $altText = $request->input('cover_alt');
+            $media = $this->storeUploadedMedia(
+                $file,
+                $request->user()?->id,
+                is_string($altText) && $altText !== '' ? $altText : null,
+                $uploadedPaths,
+            );
 
             return $media->id;
         }
@@ -311,7 +356,10 @@ class PostController extends Controller
         return $post?->cover_media_id;
     }
 
-    protected function syncAttachments(Request $request, Post $post): void
+    /**
+     * @param  array<int, string>  $uploadedPaths
+     */
+    protected function syncAttachments(Request $request, Post $post, array &$uploadedPaths = []): void
     {
         $removeIds = $request->input('remove_attachment_ids', []);
         if (is_array($removeIds) && $removeIds !== []) {
@@ -359,31 +407,27 @@ class PostController extends Controller
         }
 
         // Upload new attachment files directly into the Media Library and link to this post
-        foreach ($request->file('attachments', []) as $file) {
-            $path = $file->store('media', 'public');
+        $attachmentFiles = $request->file('attachments', []);
+        if (is_array($attachmentFiles)) {
+            foreach ($attachmentFiles as $file) {
+                $media = $this->storeUploadedMedia($file, $request->user()?->id, null, $uploadedPaths);
 
-            $media = Media::query()->create([
-                'user_id' => $request->user()?->id,
-                'name' => pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME),
-                'file_name' => $file->getClientOriginalName(),
-                'path' => $path,
-                'mime_type' => $file->getMimeType(),
-                'size' => $file->getSize() ?: 0,
-                'alt_text' => null,
-            ]);
-
-            $post->attachments()->create([
-                'media_id' => $media->id,
-                'name' => $media->name,
-                'file_name' => $media->file_name,
-                'path' => $media->path,
-                'mime_type' => $media->mime_type,
-                'size' => $media->size,
-            ]);
+                $post->attachments()->create([
+                    'media_id' => $media->id,
+                    'name' => $media->name,
+                    'file_name' => $media->file_name,
+                    'path' => $media->path,
+                    'mime_type' => $media->mime_type,
+                    'size' => $media->size,
+                ]);
+            }
         }
     }
 
-    protected function syncImages(Request $request, Post $post): void
+    /**
+     * @param  array<int, string>  $uploadedPaths
+     */
+    protected function syncImages(Request $request, Post $post, array &$uploadedPaths = []): void
     {
         $removeIds = $request->input('remove_image_ids', []);
         if (is_array($removeIds) && $removeIds !== []) {
@@ -451,31 +495,30 @@ class PostController extends Controller
 
         // Upload new gallery files directly into the Media Library and attach to this post
         $captions = $request->input('gallery_captions', []);
+        $galleryFiles = $request->file('gallery_images', []);
 
-        foreach ($request->file('gallery_images', []) as $index => $file) {
-            $path = $file->store('media', 'public');
-            $caption = is_array($captions) && isset($captions[$index]) && is_string($captions[$index])
-                ? trim($captions[$index])
-                : null;
+        if (is_array($galleryFiles)) {
+            foreach ($galleryFiles as $index => $file) {
+                $caption = is_array($captions) && isset($captions[$index]) && is_string($captions[$index])
+                    ? trim($captions[$index])
+                    : null;
 
-            $media = Media::query()->create([
-                'user_id' => $request->user()?->id,
-                'name' => pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME),
-                'file_name' => $file->getClientOriginalName(),
-                'path' => $path,
-                'mime_type' => $file->getMimeType(),
-                'size' => $file->getSize() ?: 0,
-                'alt_text' => $caption !== '' ? $caption : null,
-            ]);
+                $media = $this->storeUploadedMedia(
+                    $file,
+                    $request->user()?->id,
+                    $caption !== '' ? $caption : null,
+                    $uploadedPaths,
+                );
 
-            $created = $post->images()->create([
-                'media_id' => $media->id,
-                'path' => $media->path,
-                'caption' => $caption !== '' ? $caption : null,
-                'sort_order' => ++$nextOrder,
-            ]);
+                $created = $post->images()->create([
+                    'media_id' => $media->id,
+                    'path' => $media->path,
+                    'caption' => $caption !== '' ? $caption : null,
+                    'sort_order' => ++$nextOrder,
+                ]);
 
-            $uploadCreatedByIndex[$index] = $created->id;
+                $uploadCreatedByIndex[$index] = $created->id;
+            }
         }
 
         // Apply custom drag-and-drop order if provided
@@ -502,5 +545,30 @@ class PostController extends Controller
                 }
             }
         }
+    }
+
+    /**
+     * @param  array<int, string>  $uploadedPaths
+     */
+    protected function storeUploadedMedia(UploadedFile $file, ?int $userId, ?string $altText, array &$uploadedPaths): Media
+    {
+        $path = $file->store('media', 'public');
+        if (! is_string($path) || $path === '') {
+            throw new RuntimeException('Failed to store uploaded file.');
+        }
+
+        $uploadedPaths[] = $path;
+        $originalName = SafeUrl::sanitizeFileName($file->getClientOriginalName(), 'media');
+        $baseName = Str::limit(pathinfo($originalName, PATHINFO_FILENAME) ?: 'media', 255, '');
+
+        return Media::query()->create([
+            'user_id' => $userId,
+            'name' => $baseName,
+            'file_name' => $originalName,
+            'path' => $path,
+            'mime_type' => $file->getMimeType(),
+            'size' => $file->getSize() ?: 0,
+            'alt_text' => $altText,
+        ]);
     }
 }

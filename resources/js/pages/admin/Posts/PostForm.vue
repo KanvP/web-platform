@@ -17,9 +17,14 @@ import {
     Upload,
     X,
 } from '@lucide/vue';
-import { computed, ref, watch } from 'vue';
+import {
+    computed,
+    defineAsyncComponent,
+    onBeforeUnmount,
+    ref,
+    watch,
+} from 'vue';
 import LanguageTabs from '@/components/admin/LanguageTabs.vue';
-import RichTextEditor from '@/components/admin/RichTextEditor.vue';
 import InputError from '@/components/InputError.vue';
 import LocaleFlag from '@/components/LocaleFlag.vue';
 import { Button } from '@/components/ui/button';
@@ -39,7 +44,12 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { collectFieldErrors, getCsrfHeaders } from '@/lib/url';
 import type { CategoryTreeOption, PostAttachment, PostImage } from '@/types';
+
+const RichTextEditor = defineAsyncComponent(
+    () => import('@/components/admin/RichTextEditor.vue'),
+);
 
 export interface MediaPickerItem {
     id: number;
@@ -244,19 +254,47 @@ const alreadyInAlbumMediaIds = computed(() => {
 });
 
 const totalGalleryCount = computed(() => galleryItems.value.length);
+const galleryError = computed(() =>
+    collectFieldErrors(form.errors, 'gallery_images'),
+);
+const attachmentsError = computed(() =>
+    collectFieldErrors(form.errors, 'attachments'),
+);
+
+let coverObjectUrl: string | null = null;
+
+function revokeCoverObjectUrl(): void {
+    if (coverObjectUrl) {
+        URL.revokeObjectURL(coverObjectUrl);
+        coverObjectUrl = null;
+    }
+}
+
+onBeforeUnmount(() => {
+    revokeCoverObjectUrl();
+    for (const item of galleryItems.value) {
+        if (item.kind === 'upload') {
+            URL.revokeObjectURL(item.url);
+        }
+    }
+});
 
 function onFileChange(event: Event): void {
     const target = event.target as HTMLInputElement;
     const file = target.files?.[0] ?? null;
     form.cover = file;
     if (file) {
+        revokeCoverObjectUrl();
         form.cover_media_id = null;
         form.remove_cover = false;
-        localPreview.value = URL.createObjectURL(file);
+        coverObjectUrl = URL.createObjectURL(file);
+        localPreview.value = coverObjectUrl;
     }
+    target.value = '';
 }
 
 function selectFromLibrary(item: MediaPickerItem): void {
+    revokeCoverObjectUrl();
     form.cover_media_id = item.id;
     form.cover = null;
     form.remove_cover = false;
@@ -265,6 +303,7 @@ function selectFromLibrary(item: MediaPickerItem): void {
 }
 
 function clearCover(): void {
+    revokeCoverObjectUrl();
     form.cover = null;
     form.cover_media_id = null;
     form.remove_cover = true;
@@ -470,10 +509,6 @@ async function saveTag(): Promise<void> {
     tagError.value = '';
 
     try {
-        const csrf =
-            document
-                .querySelector('meta[name="csrf-token"]')
-                ?.getAttribute('content') ?? '';
         const isUpdating = editingTagId.value !== null;
         const url = isUpdating
             ? `/admin/tags/${editingTagId.value}`
@@ -484,7 +519,7 @@ async function saveTag(): Promise<void> {
             headers: {
                 'Content-Type': 'application/json',
                 Accept: 'application/json',
-                'X-CSRF-TOKEN': csrf,
+                ...getCsrfHeaders(),
             },
             body: JSON.stringify({ name, locale: form.locale }),
         });
@@ -684,7 +719,7 @@ function submit(): void {
                             </Button>
                         </div>
                     </div>
-                    <InputError :message="form.errors.gallery_images" />
+                    <InputError :message="galleryError" />
 
                     <div
                         v-if="totalGalleryCount > 0"
@@ -823,7 +858,7 @@ function submit(): void {
                             ເລືອກໄຟລ໌ຈາກຄັງສື່ ({{ mediaList.length }})
                         </Button>
                     </div>
-                    <InputError :message="form.errors.attachments" />
+                    <InputError :message="attachmentsError" />
 
                     <ul
                         v-if="totalAttachmentsCount > 0"
@@ -837,6 +872,7 @@ function submit(): void {
                             <a
                                 :href="item.url"
                                 target="_blank"
+                                rel="noopener noreferrer"
                                 class="flex min-w-0 items-center gap-2 hover:underline"
                             >
                                 <FileText class="h-4 w-4 shrink-0 text-muted-foreground" />

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\IncidentCategory;
+use App\Support\SiteData;
 use App\Support\Slugger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -15,7 +16,7 @@ class IncidentCategoryController extends Controller
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'color' => ['nullable', 'string', 'max:20'],
+            'color' => ['nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'is_active' => ['nullable', 'boolean'],
             'translations' => ['nullable', 'array'],
             'translations.*.name' => ['nullable', 'string', 'max:255'],
@@ -30,10 +31,10 @@ class IncidentCategoryController extends Controller
         $nextOrder = ((int) IncidentCategory::query()->max('sort_order')) + 1;
 
         IncidentCategory::query()->create([
-            'slug' => Slugger::make($data['name'], IncidentCategory::class),
+            'slug' => Slugger::make($data['name'], IncidentCategory::class, maxLength: 45),
             'name' => trim($data['name']),
             'translations' => $translations,
-            'color' => $data['color'] ?: '#C8102E',
+            'color' => ($data['color'] ?? null) ?: '#C8102E',
             'sort_order' => $nextOrder,
             'is_active' => (bool) ($data['is_active'] ?? true),
         ]);
@@ -47,7 +48,7 @@ class IncidentCategoryController extends Controller
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'color' => ['nullable', 'string', 'max:20'],
+            'color' => ['nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'is_active' => ['nullable', 'boolean'],
             'translations' => ['nullable', 'array'],
             'translations.*.name' => ['nullable', 'string', 'max:255'],
@@ -62,7 +63,7 @@ class IncidentCategoryController extends Controller
         $incidentCategory->update([
             'name' => trim($data['name']),
             'translations' => $translations,
-            'color' => $data['color'] ?: '#C8102E',
+            'color' => ($data['color'] ?? null) ?: '#C8102E',
             'is_active' => (bool) ($data['is_active'] ?? true),
         ]);
 
@@ -87,11 +88,7 @@ class IncidentCategoryController extends Controller
             'ordered_ids.*' => ['integer', 'exists:incident_categories,id'],
         ]);
 
-        foreach ($data['ordered_ids'] as $index => $id) {
-            IncidentCategory::query()
-                ->whereKey($id)
-                ->update(['sort_order' => $index + 1]);
-        }
+        SiteData::batchReorder('incident_categories', $data['ordered_ids']);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'ຈັດລຳດັບປະເພດບັນຫາສຳເລັດແລ້ວ.']);
 

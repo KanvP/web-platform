@@ -77,11 +77,7 @@ class WidgetController extends Controller
             'ids.*' => ['integer', 'exists:widgets,id'],
         ]);
 
-        foreach (array_values($data['ids']) as $index => $id) {
-            Widget::query()
-                ->whereKey($id)
-                ->update(['sort_order' => $index + 1]);
-        }
+        SiteData::batchReorder('widgets', $data['ids']);
 
         SiteData::flushCache();
 
@@ -113,12 +109,16 @@ class WidgetController extends Controller
             'category_id' => ['nullable', 'integer', 'exists:categories,id'],
         ]);
 
-        $translations = collect(['en', 'zh', 'vi'])->mapWithKeys(fn (string $lang) => [
-            $lang => [
-                'title' => trim((string) data_get($data, "translations.{$lang}.title", '')),
-                'content' => HtmlSanitizer::clean(data_get($data, "translations.{$lang}.content")),
-            ],
-        ])->all();
+        $translations = collect(['en', 'zh', 'vi'])->mapWithKeys(function (string $lang) use ($data): array {
+            $rawContent = data_get($data, "translations.{$lang}.content");
+
+            return [
+                $lang => [
+                    'title' => trim((string) data_get($data, "translations.{$lang}.title", '')),
+                    'content' => HtmlSanitizer::clean(is_string($rawContent) ? $rawContent : null),
+                ],
+            ];
+        })->all();
 
         $settings = ['limit' => $data['limit'] ?? 6];
         if ($data['type'] === 'category_posts' && ! empty($data['category_id'])) {

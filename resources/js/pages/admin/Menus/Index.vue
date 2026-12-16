@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { confirmDelete } from '@/lib/confirmDialog';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import {
     ArrowDown,
@@ -12,8 +11,6 @@ import {
 import { computed, ref, watch } from 'vue';
 import LanguageTabs from '@/components/admin/LanguageTabs.vue';
 import InputError from '@/components/InputError.vue';
-import type { AppLocale } from '@/lib/i18n';
-import { showToastModal } from '@/lib/toastModal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -26,6 +23,10 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { confirmDelete } from '@/lib/confirmDialog';
+import type { AppLocale } from '@/lib/i18n';
+import { showToastModal } from '@/lib/toastModal';
+import { getCsrfHeaders } from '@/lib/url';
 import type { CategoryTreeOption } from '@/types';
 
 defineOptions({
@@ -80,6 +81,7 @@ const filteredMenus = computed(() =>
 );
 
 async function persistTabOrder(reorderedTab: MenuRow[]): Promise<void> {
+    const previous = [...menuList.value];
     const others = menuList.value.filter((m) => m.location !== activeTab.value);
     const updatedTab = reorderedTab.map((item, idx) => ({
         ...item,
@@ -89,16 +91,12 @@ async function persistTabOrder(reorderedTab: MenuRow[]): Promise<void> {
 
     savingOrder.value = true;
     try {
-        const csrf =
-            document
-                .querySelector('meta[name="csrf-token"]')
-                ?.getAttribute('content') ?? '';
         const res = await fetch('/admin/menus/reorder', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 Accept: 'application/json',
-                'X-CSRF-TOKEN': csrf,
+                ...getCsrfHeaders(),
             },
             body: JSON.stringify({
                 ids: updatedTab.map((m) => m.id),
@@ -108,9 +106,11 @@ async function persistTabOrder(reorderedTab: MenuRow[]): Promise<void> {
         if (res.ok) {
             showToastModal('success', 'ບັນທຶກລຳດັບເມນູສຳເລັດແລ້ວ.');
         } else {
+            menuList.value = previous;
             showToastModal('error', 'ບໍ່ສາມາດບັນທຶກລຳດັບໄດ້.');
         }
     } catch {
+        menuList.value = previous;
         showToastModal('error', 'ເກີດຂໍ້ຜິດພາດໃນການບັນທຶກລຳດັບ.');
     } finally {
         savingOrder.value = false;
@@ -118,6 +118,7 @@ async function persistTabOrder(reorderedTab: MenuRow[]): Promise<void> {
 }
 
 function onRowDragStart(index: number, event: DragEvent): void {
+    if (savingOrder.value) return;
     draggingIndex.value = index;
     if (event.dataTransfer) {
         event.dataTransfer.effectAllowed = 'move';
@@ -135,7 +136,8 @@ function onRowDrop(targetIndex: number): void {
     draggingIndex.value = null;
     dragOverIndex.value = null;
 
-    if (fromIndex === null || fromIndex === targetIndex) return;
+    if (savingOrder.value || fromIndex === null || fromIndex === targetIndex)
+        return;
     const current = [...filteredMenus.value];
     const [moved] = current.splice(fromIndex, 1);
     if (moved) {
@@ -150,6 +152,7 @@ function onRowDragEnd(): void {
 }
 
 function moveMenu(index: number, delta: number): void {
+    if (savingOrder.value) return;
     const current = [...filteredMenus.value];
     const target = index + delta;
     if (target < 0 || target >= current.length) return;
@@ -182,7 +185,31 @@ const availableParents = computed(() =>
     ),
 );
 
+const hydratingForm = ref(false);
+
+watch(
+    () => form.type,
+    () => {
+        if (hydratingForm.value) return;
+        form.target_id = '';
+    },
+);
+
+watch(
+    () => form.location,
+    () => {
+        if (hydratingForm.value) return;
+        const stillValid = availableParents.value.some(
+            (p) => String(p.id) === String(form.parent_id),
+        );
+        if (!stillValid) {
+            form.parent_id = '';
+        }
+    },
+);
+
 function openCreate(): void {
+    hydratingForm.value = true;
     editingId.value = null;
     formLang.value = 'lo';
     form.reset();
@@ -195,10 +222,12 @@ function openCreate(): void {
     form.type = 'custom';
     form.is_active = true;
     form.clearErrors();
+    hydratingForm.value = false;
     dialogOpen.value = true;
 }
 
 function openEdit(menu: MenuRow): void {
+    hydratingForm.value = true;
     editingId.value = menu.id;
     formLang.value = 'lo';
     form.title = menu.title;
@@ -215,10 +244,23 @@ function openEdit(menu: MenuRow): void {
     form.sort_order = menu.sort_order;
     form.is_active = menu.is_active;
     form.clearErrors();
+    hydratingForm.value = false;
     dialogOpen.value = true;
 }
 
 function submit(): void {
+    const options = {
+        preserveScroll: true,
+        onSuccess: () => {
+            dialogOpen.value = false;
+        },
+        onError: (errors: Record<string, string>) => {
+            if (errors.title) {
+                formLang.value = 'lo';
+            }
+        },
+    };
+
     if (editingId.value) {
         form.transform((data) => ({
             ...data,
@@ -229,12 +271,7 @@ function submit(): void {
                       ? Number(data.target_id)
                       : null,
             parent_id: data.parent_id ? Number(data.parent_id) : null,
-        })).put(`/admin/menus/${editingId.value}`, {
-            preserveScroll: true,
-            onSuccess: () => {
-                dialogOpen.value = false;
-            },
-        });
+        })).put(`/admin/menus/${editingId.value}`, options);
     } else {
         form.transform((data) => ({
             ...data,
@@ -245,12 +282,7 @@ function submit(): void {
                       ? Number(data.target_id)
                       : null,
             parent_id: data.parent_id ? Number(data.parent_id) : null,
-        })).post('/admin/menus', {
-            preserveScroll: true,
-            onSuccess: () => {
-                dialogOpen.value = false;
-            },
-        });
+        })).post('/admin/menus', options);
     }
 }
 
@@ -454,6 +486,11 @@ function typeLabel(type: string): string {
                         />
                     </div>
 
+                    <InputError
+                        v-if="formLang !== 'lo'"
+                        :message="form.errors.title"
+                    />
+
                     <div class="grid grid-cols-2 gap-4">
                         <div class="space-y-2">
                             <Label for="menu-location">ຕຳແໜ່ງ</Label>
@@ -528,6 +565,11 @@ function typeLabel(type: string): string {
                         </select>
                         <InputError :message="form.errors.target_id" />
                     </div>
+
+                    <InputError
+                        v-if="formLang !== 'lo'"
+                        :message="form.errors.title"
+                    />
 
                     <div class="grid grid-cols-2 gap-4">
                         <div class="space-y-2">

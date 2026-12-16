@@ -6,10 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Models\Category;
 use App\Models\Menu;
 use App\Models\Post;
+use App\Support\SafeUrl;
 use App\Support\SiteData;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -18,43 +21,45 @@ class MenuController extends Controller
 {
     public function index(): Response
     {
-        $categories = Category::query()->get(['id', 'name'])->keyBy('id');
+        $categoryOptions = Category::treeOptions();
+        $categoryNames = collect($categoryOptions)->pluck('name', 'id');
         $posts = Post::query()->latest()->take(200)->get(['id', 'title'])->keyBy('id');
 
-        $menus = Menu::query()
+        $allMenus = Menu::query()
             ->with('parent')
             ->orderBy('location')
             ->orderBy('sort_order')
             ->orderBy('title')
-            ->get()
-            ->map(fn (Menu $menu) => [
-                'id' => $menu->id,
-                'title' => $menu->title,
-                'translations' => $menu->translations ?? [],
-                'type' => $menu->type,
-                'url' => $menu->url,
-                'target_id' => $menu->target_id,
-                'target_label' => match ($menu->type) {
-                    'category' => $categories->get($menu->target_id)?->name,
-                    'post' => $posts->get($menu->target_id)?->title,
-                    default => $menu->url,
-                },
-                'parent_id' => $menu->parent_id,
-                'parent_title' => $menu->parent?->title,
-                'location' => $menu->location,
-                'sort_order' => $menu->sort_order,
-                'is_active' => $menu->is_active,
-            ]);
+            ->get();
+
+        $menus = $allMenus->map(fn (Menu $menu) => [
+            'id' => $menu->id,
+            'title' => $menu->title,
+            'translations' => $menu->translations ?? [],
+            'type' => $menu->type,
+            'url' => $menu->url,
+            'target_id' => $menu->target_id,
+            'target_label' => match ($menu->type) {
+                'category' => $categoryNames->get($menu->target_id),
+                'post' => $posts->get($menu->target_id)?->title,
+                default => $menu->url,
+            },
+            'parent_id' => $menu->parent_id,
+            'parent_title' => $menu->parent?->title,
+            'location' => $menu->location,
+            'sort_order' => $menu->sort_order,
+            'is_active' => $menu->is_active,
+        ]);
 
         return Inertia::render('admin/Menus/Index', [
             'menus' => $menus,
-            'categories' => Category::treeOptions(),
+            'categories' => $categoryOptions,
             'posts' => $posts->values()->all(),
-            'menuParents' => Menu::query()
-                ->orderBy('location')
-                ->orderBy('sort_order')
-                ->get(['id', 'title', 'location'])
-                ->all(),
+            'menuParents' => $allMenus->map(fn (Menu $menu) => [
+                'id' => $menu->id,
+                'title' => $menu->title,
+                'location' => $menu->location,
+            ])->all(),
         ]);
     }
 
@@ -102,11 +107,7 @@ class MenuController extends Controller
             'ids.*' => ['integer', 'exists:menus,id'],
         ]);
 
-        foreach (array_values($data['ids']) as $index => $id) {
-            Menu::query()
-                ->whereKey($id)
-                ->update(['sort_order' => $index + 1]);
-        }
+        SiteData::batchReorder('menus', $data['ids']);
 
         SiteData::flushCache();
 
@@ -124,14 +125,34 @@ class MenuController extends Controller
      */
     protected function validated(Request $request, ?Menu $menu = null): array
     {
+        $location = (string) $request->input('location', '');
+
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
             'translations' => ['nullable', 'array'],
             'translations.*.title' => ['nullable', 'string', 'max:255'],
             'type' => ['required', 'in:custom,category,post'],
-            'url' => ['nullable', 'string', 'max:500', 'required_if:type,custom'],
+            'url' => [
+                'nullable',
+                'string',
+                'max:255',
+                'required_if:type,custom',
+                function (string $attribute, mixed $value, Closure $fail) use ($request): void {
+                    if ($request->input('type') !== 'custom') {
+                        return;
+                    }
+
+                    if (! is_string($value) || ! SafeUrl::isSafeLink($value)) {
+                        $fail('URL ຕ້ອງເລີ່ມດ້ວຍ /, #, http://, https://, mailto: ຫຼື tel:.');
+                    }
+                },
+            ],
             'target_id' => ['nullable', 'integer', 'required_if:type,category,post'],
-            'parent_id' => ['nullable', 'integer', 'exists:menus,id'],
+            'parent_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('menus', 'id')->where('location', $location),
+            ],
             'location' => ['required', 'in:header,footer'],
             'sort_order' => ['nullable', 'integer', 'min:0', 'max:9999'],
             'is_active' => ['nullable', 'boolean'],
@@ -143,7 +164,7 @@ class MenuController extends Controller
             ],
         ])->all();
 
-        $data['url'] = $data['type'] === 'custom' ? $data['url'] : null;
+        $data['url'] = $data['type'] === 'custom' ? trim((string) $data['url']) : null;
         $data['target_id'] = $data['type'] === 'custom' ? null : ($data['target_id'] ?? null);
         $data['parent_id'] = $data['parent_id'] ?? null;
         $data['sort_order'] = $data['sort_order'] ?? 0;

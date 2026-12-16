@@ -16,6 +16,9 @@ class IncidentAttachment extends Model
         'size',
     ];
 
+    /**
+     * @return array<string, string>
+     */
     protected function casts(): array
     {
         return [
@@ -23,6 +26,9 @@ class IncidentAttachment extends Model
         ];
     }
 
+    /**
+     * @return BelongsTo<IncidentReport, $this>
+     */
     public function report(): BelongsTo
     {
         return $this->belongsTo(IncidentReport::class, 'incident_report_id');

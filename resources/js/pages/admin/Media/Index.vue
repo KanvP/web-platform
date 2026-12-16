@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { confirmDelete } from '@/lib/confirmDialog';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import {
     Copy,
@@ -9,7 +8,7 @@ import {
     Trash2,
     Upload,
 } from '@lucide/vue';
-import { ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import InputError from '@/components/InputError.vue';
 import Pagination from '@/components/public/Pagination.vue';
 import { Button } from '@/components/ui/button';
@@ -23,6 +22,8 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { confirmDelete } from '@/lib/confirmDialog';
+import { collectFieldErrors } from '@/lib/url';
 import type { Paginated } from '@/types';
 
 defineOptions({
@@ -61,11 +62,29 @@ const q = ref(props.filters.q);
 const editOpen = ref(false);
 const editingItem = ref<MediaRow | null>(null);
 const copiedId = ref<number | null>(null);
+let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+watch(
+    () => props.filters.q,
+    (next) => {
+        q.value = next;
+    },
+);
+
+onBeforeUnmount(() => {
+    if (copyTimer) {
+        clearTimeout(copyTimer);
+    }
+});
 
 const uploadForm = useForm({
     files: [] as File[],
     alt_text: '',
 });
+
+const uploadError = computed(() =>
+    collectFieldErrors(uploadForm.errors, 'files'),
+);
 
 const editForm = useForm({
     name: '',
@@ -91,12 +110,12 @@ function onFilesSelected(event: Event): void {
     if (!input.files || input.files.length === 0) return;
 
     uploadForm.files = Array.from(input.files);
+    input.value = '';
     uploadForm.post('/admin/media', {
         forceFormData: true,
         preserveScroll: true,
         onSuccess: () => {
             uploadForm.reset();
-            input.value = '';
         },
     });
 }
@@ -123,8 +142,12 @@ async function copyUrl(item: MediaRow): Promise<void> {
     try {
         await navigator.clipboard.writeText(item.url);
         copiedId.value = item.id;
-        setTimeout(() => {
+        if (copyTimer) {
+            clearTimeout(copyTimer);
+        }
+        copyTimer = setTimeout(() => {
             copiedId.value = null;
+            copyTimer = null;
         }, 1500);
     } catch {
         // ignore
@@ -168,7 +191,7 @@ async function remove(item: MediaRow): Promise<void> {
             </label>
         </div>
 
-        <InputError :message="uploadForm.errors.files" />
+        <InputError :message="uploadError" />
 
         <!-- Search -->
         <form class="flex max-w-md gap-2" @submit.prevent="search">
@@ -198,6 +221,8 @@ async function remove(item: MediaRow): Promise<void> {
                         v-if="item.is_image"
                         :src="item.url"
                         :alt="item.alt_text || item.name"
+                        loading="lazy"
+                        decoding="async"
                         class="h-full w-full object-cover"
                     />
                     <File v-else class="h-10 w-10 text-muted-foreground" />

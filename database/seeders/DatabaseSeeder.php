@@ -9,8 +9,10 @@ use App\Models\Setting;
 use App\Models\Tag;
 use App\Models\User;
 use App\Models\Widget;
+use App\Support\SiteData;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
+use RuntimeException;
 
 class DatabaseSeeder extends Seeder
 {
@@ -21,35 +23,33 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        $admin = User::query()->updateOrCreate(
-            ['email' => 'admin@gov.la'],
-            [
-                'name' => 'ຜູ້ດູແລລະບົບ',
-                'role' => User::ROLE_ADMIN,
-                'password' => 'password',
-                'email_verified_at' => now(),
-            ],
-        );
+        if (app()->isProduction()) {
+            throw new RuntimeException('Refusing to run demo DatabaseSeeder with default credentials in production.');
+        }
 
-        User::query()->updateOrCreate(
-            ['email' => 'editor@gov.la'],
-            [
-                'name' => 'ບັນນາທິການຂ່າວ',
-                'role' => User::ROLE_EDITOR,
-                'password' => 'password',
-                'email_verified_at' => now(),
-            ],
-        );
+        $admin = User::query()->firstOrNew(['email' => 'admin@gov.la']);
+        $admin->forceFill([
+            'name' => 'ຜູ້ດູແລລະບົບ',
+            'role' => User::ROLE_ADMIN,
+            'password' => 'password',
+            'email_verified_at' => now(),
+        ])->save();
 
-        User::query()->updateOrCreate(
-            ['email' => 'test@example.com'],
-            [
-                'name' => 'Test User',
-                'role' => User::ROLE_VIEWER,
-                'password' => 'password',
-                'email_verified_at' => now(),
-            ],
-        );
+        $editor = User::query()->firstOrNew(['email' => 'editor@gov.la']);
+        $editor->forceFill([
+            'name' => 'ບັນນາທິການຂ່າວ',
+            'role' => User::ROLE_EDITOR,
+            'password' => 'password',
+            'email_verified_at' => now(),
+        ])->save();
+
+        $viewer = User::query()->firstOrNew(['email' => 'test@example.com']);
+        $viewer->forceFill([
+            'name' => 'Test User',
+            'role' => User::ROLE_VIEWER,
+            'password' => 'password',
+            'email_verified_at' => now(),
+        ])->save();
 
         Setting::putMany([
             'site_name' => 'ສູນຂໍ້ມູນຂ່າວສານລັດຖະບານ',
@@ -546,5 +546,7 @@ class DatabaseSeeder extends Seeder
                 ],
             );
         }
+
+        SiteData::flushCache();
     }
 }

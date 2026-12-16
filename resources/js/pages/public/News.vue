@@ -11,7 +11,7 @@ import {
     Home,
     User,
 } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import FacebookGallery from '@/components/public/FacebookGallery.vue';
 import PostCard from '@/components/public/PostCard.vue';
 import WidgetRenderer from '@/components/public/WidgetRenderer.vue';
@@ -28,6 +28,13 @@ const { t } = useI18n();
 const site = computed(() => page.props.site);
 const sidebarWidgets = computed(() => page.props.sidebarWidgets ?? []);
 const copied = ref(false);
+let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+onBeforeUnmount(() => {
+    if (copyTimer) {
+        clearTimeout(copyTimer);
+    }
+});
 
 function formatBytes(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
@@ -39,8 +46,12 @@ async function copyLink(): Promise<void> {
     try {
         await navigator.clipboard.writeText(window.location.href);
         copied.value = true;
-        setTimeout(() => {
+        if (copyTimer) {
+            clearTimeout(copyTimer);
+        }
+        copyTimer = setTimeout(() => {
             copied.value = false;
+            copyTimer = null;
         }, 2000);
     } catch {
         // ignore clipboard failure
@@ -152,6 +163,8 @@ async function copyLink(): Promise<void> {
                         <img
                             :src="post.image_url"
                             :alt="post.title"
+                            fetchpriority="high"
+                            decoding="async"
                             class="w-full rounded-xl object-cover shadow-xs"
                         />
                     </div>

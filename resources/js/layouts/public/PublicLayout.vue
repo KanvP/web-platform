@@ -12,12 +12,23 @@ import {
     ShieldCheck,
     X,
 } from '@lucide/vue';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+    computed,
+    defineAsyncComponent,
+    onBeforeUnmount,
+    onMounted,
+    ref,
+    watch,
+} from 'vue';
 import LocaleFlag from '@/components/LocaleFlag.vue';
-import ChatbotWidget from '@/components/public/ChatbotWidget.vue';
 import WidgetRenderer from '@/components/public/WidgetRenderer.vue';
 import ToastModal from '@/components/ui/ToastModal.vue';
 import { useI18n } from '@/lib/i18n';
+import { isExternalUrl, safeUrl } from '@/lib/url';
+
+const ChatbotWidget = defineAsyncComponent(
+    () => import('@/components/public/ChatbotWidget.vue'),
+);
 
 const page = usePage();
 const { locale, currentLocaleOption, locales, t, switchLocale } = useI18n();
@@ -26,6 +37,9 @@ const headerMenus = computed(() => page.props.headerMenus ?? []);
 const footerMenus = computed(() => page.props.footerMenus ?? []);
 const footerWidgets = computed(() => page.props.footerWidgets ?? []);
 const user = computed(() => page.props.auth?.user);
+const canAccessAdmin = computed(
+    () => user.value?.role === 'admin' || user.value?.role === 'editor',
+);
 
 const mobileOpen = ref(false);
 const expandedMobileMenus = ref<number[]>([]);
@@ -33,8 +47,10 @@ const searchQuery = ref('');
 const headerHidden = ref(false);
 const isScrolled = ref(false);
 let lastScrollY = 0;
+let scrollRafId: number | null = null;
 
-function handleScroll(): void {
+function processScroll(): void {
+    scrollRafId = null;
     const currentY = window.scrollY;
     isScrolled.value = currentY > 24;
 
@@ -52,6 +68,11 @@ function handleScroll(): void {
         headerHidden.value = false;
         lastScrollY = currentY;
     }
+}
+
+function handleScroll(): void {
+    if (scrollRafId !== null) return;
+    scrollRafId = window.requestAnimationFrame(processScroll);
 }
 
 function toggleMobileSubmenu(id: number): void {
@@ -84,6 +105,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', handleEscapeKey);
     window.removeEventListener('scroll', handleScroll);
+    if (scrollRafId !== null) {
+        window.cancelAnimationFrame(scrollRafId);
+        scrollRafId = null;
+    }
     if (typeof document !== 'undefined') {
         document.body.style.overflow = '';
     }
@@ -170,7 +195,7 @@ function submitSearch(): void {
                     </Link>
 
                     <Link
-                        v-if="user"
+                        v-if="canAccessAdmin"
                         href="/admin"
                         class="inline-flex items-center gap-1.5 font-medium text-white transition hover:text-[var(--site-accent)]"
                     >
@@ -186,6 +211,7 @@ function submitSearch(): void {
             <!-- Animated Background Effects -->
             <div
                 class="pointer-events-none absolute inset-0 overflow-hidden select-none"
+                style="contain: strict"
                 aria-hidden="true"
             >
                 <!-- Subtle Dot Grid -->
@@ -227,9 +253,9 @@ function submitSearch(): void {
                         <ShieldCheck class="h-7 w-7" />
                     </div>
                     <div>
-                        <h1 class="text-lg font-bold tracking-tight text-foreground sm:text-xl">
+                        <p class="text-lg font-bold tracking-tight text-foreground sm:text-xl">
                             {{ site.name }}
-                        </h1>
+                        </p>
                         <p
                             v-if="site.tagline"
                             class="text-xs text-muted-foreground sm:text-sm"
@@ -274,54 +300,77 @@ function submitSearch(): void {
             ]"
             style="background-color: var(--site-primary)"
         >
-                <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-                    <div class="flex items-center justify-between md:hidden">
-                        <button
-                            type="button"
-                            class="inline-flex items-center gap-2 py-2.5 text-sm font-semibold text-white"
-                            aria-label="ເປີດເມນູ"
-                            @click="mobileOpen = true"
-                        >
-                            <MenuIcon class="h-5 w-5" />
-                            <span>{{ t('mainMenu') }}</span>
-                        </button>
-                    </div>
+            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <div class="flex items-center justify-between md:hidden">
+                    <button
+                        type="button"
+                        class="inline-flex items-center gap-2 py-2.5 text-sm font-semibold text-white"
+                        :aria-label="t('openMenu')"
+                        @click="mobileOpen = true"
+                    >
+                        <MenuIcon class="h-5 w-5" />
+                        <span>{{ t('mainMenu') }}</span>
+                    </button>
+                </div>
 
-                    <!-- Desktop Menu -->
-                    <ul class="hidden flex-wrap items-center gap-1 md:flex">
-                        <li
-                            v-for="item in headerMenus"
-                            :key="item.id"
-                            class="group relative"
+                <!-- Desktop Menu -->
+                <ul class="hidden flex-wrap items-center gap-1 md:flex">
+                    <li
+                        v-for="item in headerMenus"
+                        :key="item.id"
+                        class="group relative"
+                    >
+                        <a
+                            v-if="isExternalUrl(item.url)"
+                            :href="safeUrl(item.url)"
+                            class="inline-flex items-center gap-1 px-3.5 py-3 text-sm font-semibold text-white/95 transition hover:bg-black/15 hover:text-white"
                         >
-                            <Link
-                                :href="item.url"
-                                class="inline-flex items-center gap-1 px-3.5 py-3 text-sm font-semibold text-white/95 transition hover:bg-black/15 hover:text-white"
-                            >
-                                {{ item.title }}
-                                <ChevronDown
-                                    v-if="item.children && item.children.length > 0"
-                                    class="h-3.5 w-3.5 opacity-80"
-                                />
-                            </Link>
-
-                            <div
+                            {{ item.title }}
+                            <ChevronDown
                                 v-if="item.children && item.children.length > 0"
-                                class="invisible absolute top-full left-0 z-40 min-w-52 rounded-b-xl border border-border bg-card py-1.5 text-foreground opacity-0 shadow-lg transition group-hover:visible group-hover:opacity-100"
+                                class="h-3.5 w-3.5 opacity-80"
+                            />
+                        </a>
+                        <Link
+                            v-else
+                            :href="safeUrl(item.url)"
+                            class="inline-flex items-center gap-1 px-3.5 py-3 text-sm font-semibold text-white/95 transition hover:bg-black/15 hover:text-white"
+                        >
+                            {{ item.title }}
+                            <ChevronDown
+                                v-if="item.children && item.children.length > 0"
+                                class="h-3.5 w-3.5 opacity-80"
+                            />
+                        </Link>
+
+                        <div
+                            v-if="item.children && item.children.length > 0"
+                            class="invisible absolute top-full left-0 z-40 min-w-52 rounded-b-xl border border-border bg-card py-1.5 text-foreground opacity-0 shadow-lg transition group-hover:visible group-hover:opacity-100"
+                        >
+                            <template
+                                v-for="child in item.children"
+                                :key="child.id"
                             >
+                                <a
+                                    v-if="isExternalUrl(child.url)"
+                                    :href="safeUrl(child.url)"
+                                    class="block px-4 py-2 text-sm font-medium transition hover:bg-muted hover:text-[var(--site-primary)]"
+                                >
+                                    {{ child.title }}
+                                </a>
                                 <Link
-                                    v-for="child in item.children"
-                                    :key="child.id"
-                                    :href="child.url"
+                                    v-else
+                                    :href="safeUrl(child.url)"
                                     class="block px-4 py-2 text-sm font-medium transition hover:bg-muted hover:text-[var(--site-primary)]"
                                 >
                                     {{ child.title }}
                                 </Link>
-                            </div>
-                        </li>
-                    </ul>
-                </div>
-            </nav>
+                            </template>
+                        </div>
+                    </li>
+                </ul>
+            </div>
+        </nav>
 
         <!-- Mobile Slide-Over Sidebar Drawer -->
         <Teleport to="body">
@@ -385,7 +434,7 @@ function submitSearch(): void {
                             <button
                                 type="button"
                                 class="shrink-0 rounded-lg p-1.5 text-white/90 transition hover:bg-white/15"
-                                aria-label="ປິດເມນູ"
+                                :aria-label="t('closeMenu')"
                                 @click="mobileOpen = false"
                             >
                                 <X class="h-5 w-5" />
@@ -397,8 +446,17 @@ function submitSearch(): void {
                             <ul class="space-y-1">
                                 <li v-for="item in headerMenus" :key="item.id">
                                     <div class="flex items-center gap-1">
+                                        <a
+                                            v-if="isExternalUrl(item.url)"
+                                            :href="safeUrl(item.url)"
+                                            class="flex-1 rounded-lg px-3 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted hover:text-[var(--site-primary)]"
+                                            @click="mobileOpen = false"
+                                        >
+                                            {{ item.title }}
+                                        </a>
                                         <Link
-                                            :href="item.url"
+                                            v-else
+                                            :href="safeUrl(item.url)"
                                             class="flex-1 rounded-lg px-3 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted hover:text-[var(--site-primary)]"
                                             @click="mobileOpen = false"
                                         >
@@ -433,8 +491,17 @@ function submitSearch(): void {
                                             v-for="child in item.children"
                                             :key="child.id"
                                         >
+                                            <a
+                                                v-if="isExternalUrl(child.url)"
+                                                :href="safeUrl(child.url)"
+                                                class="block rounded-lg px-3 py-2 text-sm text-muted-foreground transition hover:bg-muted hover:text-[var(--site-primary)]"
+                                                @click="mobileOpen = false"
+                                            >
+                                                {{ child.title }}
+                                            </a>
                                             <Link
-                                                :href="child.url"
+                                                v-else
+                                                :href="safeUrl(child.url)"
                                                 class="block rounded-lg px-3 py-2 text-sm text-muted-foreground transition hover:bg-muted hover:text-[var(--site-primary)]"
                                                 @click="mobileOpen = false"
                                             >
@@ -459,7 +526,7 @@ function submitSearch(): void {
                             </Link>
 
                             <Link
-                                v-if="user"
+                                v-if="canAccessAdmin"
                                 href="/admin"
                                 class="flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-background px-3 py-2 text-sm font-semibold text-foreground transition hover:bg-muted"
                                 @click="mobileOpen = false"
@@ -556,8 +623,18 @@ function submitSearch(): void {
                         </h3>
                         <ul class="space-y-2 text-sm">
                             <li v-for="item in footerMenus" :key="item.id">
+                                <a
+                                    v-if="isExternalUrl(item.url)"
+                                    :href="safeUrl(item.url)"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="text-slate-300 transition hover:text-white"
+                                >
+                                    {{ item.title }}
+                                </a>
                                 <Link
-                                    :href="item.url"
+                                    v-else
+                                    :href="safeUrl(item.url)"
                                     class="text-slate-300 transition hover:text-white"
                                 >
                                     {{ item.title }}
@@ -582,8 +659,8 @@ function submitSearch(): void {
                     </p>
                     <div class="flex items-center gap-4">
                         <a
-                            v-if="site.facebook"
-                            :href="site.facebook"
+                            v-if="site.facebook && isExternalUrl(site.facebook)"
+                            :href="safeUrl(site.facebook)"
                             target="_blank"
                             rel="noopener noreferrer"
                             class="transition hover:text-white"
@@ -591,8 +668,8 @@ function submitSearch(): void {
                             Facebook
                         </a>
                         <a
-                            v-if="site.youtube"
-                            :href="site.youtube"
+                            v-if="site.youtube && isExternalUrl(site.youtube)"
+                            :href="safeUrl(site.youtube)"
                             target="_blank"
                             rel="noopener noreferrer"
                             class="transition hover:text-white"
@@ -605,8 +682,9 @@ function submitSearch(): void {
         </footer>
 
         <ChatbotWidget
-            :enabled="Boolean(site.chat_enabled)"
-            :title="site.chat_title || 'ຜູ້ຊ່ວຍ AI'"
+            v-if="site.chat_enabled"
+            :enabled="true"
+            :title="site.chat_title"
         />
         <ToastModal />
     </div>

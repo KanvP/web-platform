@@ -38,9 +38,17 @@ class Setting extends Model
             return self::$memo;
         }
 
-        return self::$memo = Cache::rememberForever(self::CACHE_KEY, function (): array {
-            return static::query()->pluck('value', 'key')->all();
+        /** @var array<string, string|null> $cached */
+        $cached = Cache::rememberForever(self::CACHE_KEY, function (): array {
+            $result = [];
+            foreach (static::query()->get(['key', 'value']) as $row) {
+                $result[(string) $row->key] = is_string($row->value) ? $row->value : null;
+            }
+
+            return $result;
         });
+
+        return self::$memo = $cached;
     }
 
     public static function get(string $key, mixed $default = null): mixed
@@ -67,12 +75,14 @@ class Setting extends Model
      */
     public static function putMany(array $values, string $group = 'general'): void
     {
-        foreach ($values as $key => $value) {
-            static::query()->updateOrCreate(
-                ['key' => $key],
-                ['value' => $value, 'group' => $group],
-            );
-        }
+        static::withoutEvents(function () use ($values, $group): void {
+            foreach ($values as $key => $value) {
+                static::query()->updateOrCreate(
+                    ['key' => $key],
+                    ['value' => $value, 'group' => $group],
+                );
+            }
+        });
 
         self::flushCache();
     }
@@ -117,7 +127,9 @@ class Setting extends Model
             }
         }
 
-        return (string) self::get($key, $default);
+        $value = self::get($key, $default);
+
+        return is_scalar($value) ? (string) $value : $default;
     }
 
     /**
@@ -128,6 +140,7 @@ class Setting extends Model
     public static function publicData(): array
     {
         $logo = self::get('site_logo');
+        $logoPath = is_string($logo) && trim($logo) !== '' ? $logo : null;
         $locale = app()->getLocale();
 
         return [
@@ -136,7 +149,7 @@ class Setting extends Model
             'description' => self::getTranslated('site_description', $locale, ''),
             'primary_color' => self::get('site_primary_color', '#C8102E'),
             'accent_color' => self::get('site_accent_color', '#F2B705'),
-            'logo_url' => $logo ? Storage::disk('public')->url($logo) : null,
+            'logo_url' => $logoPath ? Storage::disk('public')->url($logoPath) : null,
             'footer_text' => self::getTranslated('site_footer_text', $locale, ''),
             'address' => self::getTranslated('contact_address', $locale, ''),
             'phone' => self::get('contact_phone', ''),

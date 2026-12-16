@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { confirmDelete } from '@/lib/confirmDialog';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import {
     ArrowDown,
@@ -12,8 +11,6 @@ import {
 import { computed, ref, watch } from 'vue';
 import LanguageTabs from '@/components/admin/LanguageTabs.vue';
 import InputError from '@/components/InputError.vue';
-import type { AppLocale } from '@/lib/i18n';
-import { showToastModal } from '@/lib/toastModal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -26,6 +23,10 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { confirmDelete } from '@/lib/confirmDialog';
+import type { AppLocale } from '@/lib/i18n';
+import { showToastModal } from '@/lib/toastModal';
+import { getCsrfHeaders } from '@/lib/url';
 import type { CategoryTreeOption } from '@/types';
 
 defineOptions({
@@ -78,6 +79,7 @@ const filteredWidgets = computed(() =>
 );
 
 async function persistTabOrder(reorderedTab: WidgetRow[]): Promise<void> {
+    const previous = [...widgetList.value];
     const others = widgetList.value.filter((w) => w.location !== activeTab.value);
     const updatedTab = reorderedTab.map((item, idx) => ({
         ...item,
@@ -87,16 +89,12 @@ async function persistTabOrder(reorderedTab: WidgetRow[]): Promise<void> {
 
     savingOrder.value = true;
     try {
-        const csrf =
-            document
-                .querySelector('meta[name="csrf-token"]')
-                ?.getAttribute('content') ?? '';
         const res = await fetch('/admin/widgets/reorder', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 Accept: 'application/json',
-                'X-CSRF-TOKEN': csrf,
+                ...getCsrfHeaders(),
             },
             body: JSON.stringify({
                 ids: updatedTab.map((w) => w.id),
@@ -106,9 +104,11 @@ async function persistTabOrder(reorderedTab: WidgetRow[]): Promise<void> {
         if (res.ok) {
             showToastModal('success', 'ບັນທຶກລຳດັບວິດເຈັດສຳເລັດແລ້ວ.');
         } else {
+            widgetList.value = previous;
             showToastModal('error', 'ບໍ່ສາມາດບັນທຶກລຳດັບໄດ້.');
         }
     } catch {
+        widgetList.value = previous;
         showToastModal('error', 'ເກີດຂໍ້ຜິດພາດໃນການບັນທຶກລຳດັບ.');
     } finally {
         savingOrder.value = false;
@@ -116,6 +116,7 @@ async function persistTabOrder(reorderedTab: WidgetRow[]): Promise<void> {
 }
 
 function onRowDragStart(index: number, event: DragEvent): void {
+    if (savingOrder.value) return;
     draggingIndex.value = index;
     if (event.dataTransfer) {
         event.dataTransfer.effectAllowed = 'move';
@@ -133,7 +134,8 @@ function onRowDrop(targetIndex: number): void {
     draggingIndex.value = null;
     dragOverIndex.value = null;
 
-    if (fromIndex === null || fromIndex === targetIndex) return;
+    if (savingOrder.value || fromIndex === null || fromIndex === targetIndex)
+        return;
     const current = [...filteredWidgets.value];
     const [moved] = current.splice(fromIndex, 1);
     if (moved) {
@@ -148,6 +150,7 @@ function onRowDragEnd(): void {
 }
 
 function moveWidget(index: number, delta: number): void {
+    if (savingOrder.value) return;
     const current = [...filteredWidgets.value];
     const target = index + delta;
     if (target < 0 || target >= current.length) return;
@@ -227,20 +230,22 @@ function openEdit(widget: WidgetRow): void {
 }
 
 function submit(): void {
+    const options = {
+        preserveScroll: true,
+        onSuccess: () => {
+            dialogOpen.value = false;
+        },
+        onError: (errors: Record<string, string>) => {
+            if (errors.title || errors.content) {
+                formLang.value = 'lo';
+            }
+        },
+    };
+
     if (editingId.value) {
-        form.put(`/admin/widgets/${editingId.value}`, {
-            preserveScroll: true,
-            onSuccess: () => {
-                dialogOpen.value = false;
-            },
-        });
+        form.put(`/admin/widgets/${editingId.value}`, options);
     } else {
-        form.post('/admin/widgets', {
-            preserveScroll: true,
-            onSuccess: () => {
-                dialogOpen.value = false;
-            },
-        });
+        form.post('/admin/widgets', options);
     }
 }
 
@@ -456,6 +461,11 @@ function typeLabel(type: string): string {
                         />
                     </div>
 
+                    <InputError
+                        v-if="formLang !== 'lo'"
+                        :message="form.errors.title"
+                    />
+
                     <div class="grid grid-cols-2 gap-4">
                         <div class="space-y-2">
                             <Label for="widget-location">ຕຳແໜ່ງ</Label>
@@ -526,6 +536,11 @@ function typeLabel(type: string): string {
                         />
                         <InputError :message="form.errors.content" />
                     </div>
+
+                    <InputError
+                        v-if="formLang !== 'lo'"
+                        :message="form.errors.title"
+                    />
 
                     <div class="grid grid-cols-2 gap-4">
                         <div v-if="form.type !== 'html'" class="space-y-2">

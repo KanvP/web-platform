@@ -3,20 +3,20 @@ import { Link } from '@inertiajs/vue3';
 import { useI18n } from '@/lib/i18n';
 import type { PaginationLink } from '@/types';
 
-defineProps<{
+const props = defineProps<{
     links: PaginationLink[];
 }>();
 
 const { t } = useI18n();
 
-function formatLabel(label: string): string {
-    if (label.includes('Previous')) {
+function formatLabel(label: string, index: number): string {
+    if (index === 0) {
         return t('prevPage');
     }
-    if (label.includes('Next')) {
+    if (index === props.links.length - 1) {
         return t('nextPage');
     }
-    return label;
+    return label.replace(/&laquo;|&raquo;/g, '').trim();
 }
 </script>
 
@@ -43,13 +43,13 @@ function formatLabel(label: string): string {
                         : undefined
                 "
             >
-                {{ formatLabel(link.label) }}
+                {{ formatLabel(link.label, index) }}
             </Link>
             <span
                 v-else
                 class="inline-flex min-w-9 items-center justify-center rounded-lg border border-border/50 px-3 py-1.5 text-sm text-muted-foreground opacity-60"
             >
-                {{ formatLabel(link.label) }}
+                {{ formatLabel(link.label, index) }}
             </span>
         </template>
     </nav>

@@ -35,6 +35,7 @@ export interface CategorySummary {
 
 export interface TagSummary {
     id: number;
+    locale?: 'lo' | 'en' | 'zh' | 'vi';
     name: string;
     slug: string;
     url: string;

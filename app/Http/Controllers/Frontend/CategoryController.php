@@ -6,17 +6,15 @@ use App\Http\Controllers\Controller;
 use App\Models\Category;
 use App\Models\Post;
 use App\Support\PostPresenter;
-use Illuminate\Http\Request;
+use App\Support\SiteData;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class CategoryController extends Controller
 {
-    public function __invoke(Request $request, Category $category): Response
+    public function __invoke(Category $category): Response
     {
         abort_unless($category->is_active, 404);
-
-        $category->loadMissing('parent');
 
         $locale = app()->getLocale();
         $categoryIds = $category->descendantIds();
@@ -24,33 +22,32 @@ class CategoryController extends Controller
         $posts = Post::query()
             ->summaryColumns()
             ->forLocale($locale)
-            ->published()
-            ->with(['category', 'cover'])
+            ->with(SiteData::POST_CARD_RELATIONS)
             ->whereIn('category_id', $categoryIds)
             ->latestPublished()
             ->paginate(12)
-            ->through(fn (Post $post) => PostPresenter::summary($post));
+            ->through(fn (Post $post) => PostPresenter::summary($post, $locale));
 
-        $breadcrumbs = [];
-        $crumb = $category;
-        while ($crumb) {
-            array_unshift($breadcrumbs, [
-                'name' => $crumb->translated('name', $locale),
-                'url' => route('category.show', $crumb->slug),
-            ]);
-            $crumb = $crumb->parent;
-        }
+        $breadcrumbs = array_map(
+            fn (array $crumb): array => [
+                'name' => $crumb['name'],
+                'url' => $crumb['url'],
+            ],
+            SiteData::categoryBreadcrumbs((int) $category->id, $locale),
+        );
 
         return Inertia::render('public/Category', [
             'category' => [
                 'id' => $category->id,
                 'name' => $category->translated('name', $locale),
                 'slug' => $category->slug,
+                'url' => route('category.show', $category->slug),
                 'description' => $category->translated('description', $locale),
                 'color' => $category->color,
-                'posts_count' => Post::query()->forLocale($locale)->published()->whereIn('category_id', $categoryIds)->count(),
+                'posts_count' => $posts->total(),
                 'children' => $category->children()
                     ->active()
+                    ->select(['id', 'parent_id', 'name', 'slug', 'color', 'translations'])
                     ->withCount(['posts' => fn ($query) => $query->forLocale($locale)->published()])
                     ->get()
                     ->map(fn (Category $child) => [

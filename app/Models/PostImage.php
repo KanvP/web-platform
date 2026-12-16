@@ -18,6 +18,9 @@ class PostImage extends Model
 
     protected $appends = ['url'];
 
+    /**
+     * @return array<string, string>
+     */
     protected function casts(): array
     {
         return [
@@ -25,11 +28,17 @@ class PostImage extends Model
         ];
     }
 
+    /**
+     * @return BelongsTo<Post, $this>
+     */
     public function post(): BelongsTo
     {
         return $this->belongsTo(Post::class);
     }
 
+    /**
+     * @return BelongsTo<Media, $this>
+     */
     public function media(): BelongsTo
     {
         return $this->belongsTo(Media::class);
@@ -45,6 +54,6 @@ class PostImage extends Model
             return Storage::disk('public')->url($this->path);
         }
 
-        return $this->media?->url ?? '';
+        return $this->media->url ?? '';
     }
 }

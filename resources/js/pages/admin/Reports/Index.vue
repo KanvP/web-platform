@@ -110,6 +110,16 @@ const statusFilter = ref(props.filters.status);
 const priorityFilter = ref(props.filters.priority);
 const categoryFilter = ref(props.filters.category);
 
+watch(
+    () => props.filters,
+    (next) => {
+        search.value = next.q;
+        statusFilter.value = next.status;
+        priorityFilter.value = next.priority;
+        categoryFilter.value = next.category;
+    },
+);
+
 const detailOpen = ref(false);
 const activeReport = ref<ReportRow | null>(null);
 
@@ -276,20 +286,26 @@ function openEditCategory(cat: IncidentCategoryRow): void {
 }
 
 function submitCategory(): void {
+    const options = {
+        preserveScroll: true,
+        preserveState: true,
+        onSuccess: () => {
+            categoryDialogOpen.value = false;
+        },
+        onError: (errors: Record<string, string>) => {
+            if (errors.name) {
+                catFormLang.value = 'lo';
+            }
+        },
+    };
+
     if (editingCategoryId.value) {
-        categoryForm.put(`/admin/report-categories/${editingCategoryId.value}`, {
-            preserveScroll: true,
-            onSuccess: () => {
-                categoryDialogOpen.value = false;
-            },
-        });
+        categoryForm.put(
+            `/admin/report-categories/${editingCategoryId.value}`,
+            options,
+        );
     } else {
-        categoryForm.post('/admin/report-categories', {
-            preserveScroll: true,
-            onSuccess: () => {
-                categoryDialogOpen.value = false;
-            },
-        });
+        categoryForm.post('/admin/report-categories', options);
     }
 }
 
@@ -301,6 +317,7 @@ async function removeCategory(cat: IncidentCategoryRow): Promise<void> {
     if (!ok) return;
     router.delete(`/admin/report-categories/${cat.id}`, {
         preserveScroll: true,
+        preserveState: true,
     });
 }
 
@@ -327,7 +344,7 @@ function onCatDrop(dropIndex: number): void {
     router.post(
         '/admin/report-categories/reorder',
         { ordered_ids: updated.map((item) => item.id) },
-        { preserveScroll: true },
+        { preserveScroll: true, preserveState: true },
     );
 }
 </script>
@@ -905,6 +922,12 @@ function onCatDrop(dropIndex: number): void {
                             :placeholder="categoryForm.name || 'ປ້ອນຊື່ປະເພດ...'"
                         />
                     </div>
+
+                    <InputError
+                        v-if="catFormLang !== 'lo'"
+                        :message="categoryForm.errors.name"
+                    />
+                    <InputError :message="categoryForm.errors.color" />
 
                     <div class="grid grid-cols-2 gap-4">
                         <div class="space-y-2">

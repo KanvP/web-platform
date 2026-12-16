@@ -13,6 +13,11 @@ class SetLocale
      */
     public const SUPPORTED = ['lo', 'en', 'zh', 'vi'];
 
+    /**
+     * Handle an incoming request.
+     *
+     * @param  Closure(Request): (Response)  $next
+     */
     public function handle(Request $request, Closure $next): Response
     {
         $queryLocale = $request->query('lang');
@@ -21,14 +26,19 @@ class SetLocale
             $request->session()->put('locale', $queryLocale);
             app()->setLocale($queryLocale);
 
-            return $next($request);
+            $response = $next($request);
+            $response->headers->setCookie(
+                cookie('app_locale', $queryLocale, 60 * 24 * 365, '/', null, $request->isSecure(), true, false, 'lax'),
+            );
+
+            return $response;
         }
 
         $locale = $request->session()->get('locale')
             ?? $request->cookie('app_locale')
             ?? 'lo';
 
-        if (! in_array($locale, self::SUPPORTED, true)) {
+        if (! is_string($locale) || ! in_array($locale, self::SUPPORTED, true)) {
             $locale = 'lo';
         }
 

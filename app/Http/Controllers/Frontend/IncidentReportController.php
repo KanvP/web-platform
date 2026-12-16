@@ -3,22 +3,29 @@
 namespace App\Http\Controllers\Frontend;
 
 use App\Http\Controllers\Controller;
+use App\Models\IncidentAttachment;
 use App\Models\IncidentCategory;
 use App\Models\IncidentReport;
+use App\Support\SafeUrl;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use RuntimeException;
+use Throwable;
 
 class IncidentReportController extends Controller
 {
     public function create(Request $request): Response
     {
-        $ref = strtoupper(trim((string) $request->query('ref', '')));
+        $ref = Str::limit(strtoupper(trim((string) $request->query('ref', ''))), 32, '');
         $tracked = null;
 
-        if ($ref !== '') {
+        if ($ref !== '' && preg_match('/^INC-\d{8}-[A-Z0-9]{5,12}$/', $ref) === 1) {
             $report = IncidentReport::query()
                 ->with('attachments')
                 ->where('reference_code', $ref)
@@ -35,7 +42,7 @@ class IncidentReportController extends Controller
                     'admin_note' => $report->admin_note,
                     'created_at' => $report->created_at?->format('d/m/Y H:i'),
                     'resolved_at' => $report->resolved_at?->format('d/m/Y H:i'),
-                    'attachments' => $report->attachments->map(fn ($file) => [
+                    'attachments' => $report->attachments->map(fn (IncidentAttachment $file) => [
                         'id' => $file->id,
                         'file_name' => $file->file_name,
                         'size' => $file->size,
@@ -83,34 +90,57 @@ class IncidentReportController extends Controller
             ],
         ]);
 
-        $report = IncidentReport::query()->create([
-            'reference_code' => IncidentReport::generateReferenceCode(),
-            'category' => $data['category'],
-            'priority' => $data['priority'],
-            'status' => 'pending',
-            'title' => trim($data['title']),
-            'description' => trim($data['description']),
-            'location' => isset($data['location']) ? trim($data['location']) : null,
-            'reporter_name' => trim($data['reporter_name']),
-            'reporter_phone' => isset($data['reporter_phone']) ? trim($data['reporter_phone']) : null,
-            'reporter_email' => isset($data['reporter_email']) ? trim($data['reporter_email']) : null,
-            'ip_address' => $request->ip(),
-        ]);
+        $uploadedPaths = [];
 
-        if ($request->hasFile('attachments')) {
-            $dir = 'incidents/'.now()->format('Y/m');
-            foreach ($request->file('attachments') as $file) {
-                $path = $file->store($dir, 'local');
-                $originalName = $file->getClientOriginalName();
-
-                $report->attachments()->create([
-                    'name' => pathinfo($originalName, PATHINFO_FILENAME) ?: 'attachment',
-                    'file_name' => $originalName,
-                    'path' => $path,
-                    'mime_type' => $file->getClientMimeType(),
-                    'size' => $file->getSize() ?: 0,
+        try {
+            /** @var IncidentReport $report */
+            $report = DB::transaction(function () use ($request, $data, &$uploadedPaths): IncidentReport {
+                $report = IncidentReport::query()->create([
+                    'reference_code' => IncidentReport::generateReferenceCode(),
+                    'category' => $data['category'],
+                    'priority' => $data['priority'],
+                    'status' => 'pending',
+                    'title' => trim($data['title']),
+                    'description' => trim($data['description']),
+                    'location' => isset($data['location']) ? trim($data['location']) : null,
+                    'reporter_name' => trim($data['reporter_name']),
+                    'reporter_phone' => isset($data['reporter_phone']) ? trim($data['reporter_phone']) : null,
+                    'reporter_email' => isset($data['reporter_email']) ? trim($data['reporter_email']) : null,
+                    'ip_address' => $request->ip(),
                 ]);
+
+                $attachments = $request->file('attachments', []);
+                if (is_array($attachments)) {
+                    $dir = 'incidents/'.now()->format('Y/m');
+
+                    foreach ($attachments as $file) {
+                        $path = $file->store($dir, 'local');
+                        if (! is_string($path) || $path === '') {
+                            throw new RuntimeException('Failed to store incident attachment.');
+                        }
+
+                        $uploadedPaths[] = $path;
+                        $originalName = SafeUrl::sanitizeFileName($file->getClientOriginalName(), 'attachment');
+                        $baseName = Str::limit(pathinfo($originalName, PATHINFO_FILENAME) ?: 'attachment', 255, '');
+
+                        $report->attachments()->create([
+                            'name' => $baseName,
+                            'file_name' => $originalName,
+                            'path' => $path,
+                            'mime_type' => $file->getMimeType(),
+                            'size' => $file->getSize() ?: 0,
+                        ]);
+                    }
+                }
+
+                return $report;
+            });
+        } catch (Throwable $exception) {
+            if ($uploadedPaths !== []) {
+                Storage::disk('local')->delete($uploadedPaths);
             }
+
+            throw $exception;
         }
 
         $toastMessage = match (app()->getLocale()) {

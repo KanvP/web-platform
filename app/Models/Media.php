@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
+use App\Support\SiteData;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -10,8 +10,6 @@ use Illuminate\Support\Facades\Storage;
 
 class Media extends Model
 {
-    use HasFactory;
-
     protected $table = 'media';
 
     protected $fillable = [
@@ -26,6 +24,15 @@ class Media extends Model
 
     protected $appends = ['url'];
 
+    protected static function booted(): void
+    {
+        static::saved(fn () => SiteData::flushCache());
+        static::deleted(fn () => SiteData::flushCache());
+    }
+
+    /**
+     * @return array<string, string>
+     */
     protected function casts(): array
     {
         return [
@@ -33,21 +40,33 @@ class Media extends Model
         ];
     }
 
+    /**
+     * @return BelongsTo<User, $this>
+     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
+    /**
+     * @return HasMany<Post, $this>
+     */
     public function posts(): HasMany
     {
         return $this->hasMany(Post::class, 'cover_media_id');
     }
 
+    /**
+     * @return HasMany<PostImage, $this>
+     */
     public function postImages(): HasMany
     {
         return $this->hasMany(PostImage::class);
     }
 
+    /**
+     * @return HasMany<PostAttachment, $this>
+     */
     public function postAttachments(): HasMany
     {
         return $this->hasMany(PostAttachment::class);

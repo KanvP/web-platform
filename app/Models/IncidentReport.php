@@ -2,25 +2,32 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Str;
+use Illuminate\Support\Carbon;
 
+/**
+ * @property int $id
+ * @property string $reference_code
+ * @property string $category
+ * @property string $priority
+ * @property string $status
+ * @property string $title
+ * @property string $description
+ * @property string|null $location
+ * @property string $reporter_name
+ * @property string|null $reporter_phone
+ * @property string|null $reporter_email
+ * @property string|null $admin_note
+ * @property int|null $handled_by
+ * @property Carbon|null $resolved_at
+ * @property string|null $ip_address
+ * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
+ */
 class IncidentReport extends Model
 {
-    use HasFactory;
-
-    public const CATEGORIES = [
-        'general',
-        'service',
-        'technical',
-        'emergency',
-        'complaint',
-        'other',
-    ];
-
     public const PRIORITIES = [
         'low',
         'normal',
@@ -52,6 +59,9 @@ class IncidentReport extends Model
         'ip_address',
     ];
 
+    /**
+     * @return array<string, string>
+     */
     protected function casts(): array
     {
         return [
@@ -59,11 +69,17 @@ class IncidentReport extends Model
         ];
     }
 
+    /**
+     * @return HasMany<IncidentAttachment, $this>
+     */
     public function attachments(): HasMany
     {
         return $this->hasMany(IncidentAttachment::class)->orderBy('id');
     }
 
+    /**
+     * @return BelongsTo<User, $this>
+     */
     public function handler(): BelongsTo
     {
         return $this->belongsTo(User::class, 'handled_by');
@@ -71,10 +87,16 @@ class IncidentReport extends Model
 
     public static function generateReferenceCode(): string
     {
+        $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        $maxIndex = strlen($alphabet) - 1;
         $prefix = 'INC-'.now()->format('Ymd').'-';
 
         do {
-            $code = $prefix.Str::upper(Str::random(5));
+            $suffix = '';
+            for ($i = 0; $i < 8; $i++) {
+                $suffix .= $alphabet[random_int(0, $maxIndex)];
+            }
+            $code = $prefix.$suffix;
         } while (self::query()->where('reference_code', $code)->exists());
 
         return $code;

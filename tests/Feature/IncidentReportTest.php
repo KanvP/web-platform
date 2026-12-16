@@ -181,4 +181,15 @@ test('admin can create, update, reorder, and delete incident categories', functi
         ->assertRedirect();
 
     expect(IncidentCategory::query()->whereKey($cat->id)->exists())->toBeFalse();
+
+    // Creating incident category without color falls back to default without crashing
+    $this->actingAs($admin)
+        ->post('/admin/report-categories', [
+            'name' => 'ບັນຫານ້ຳປະປາ',
+            'is_active' => true,
+        ])
+        ->assertRedirect();
+
+    $waterCat = IncidentCategory::query()->where('name', 'ບັນຫານ້ຳປະປາ')->firstOrFail();
+    expect($waterCat->color)->toBe('#C8102E');
 });

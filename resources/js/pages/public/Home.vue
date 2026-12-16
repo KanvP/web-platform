@@ -91,6 +91,7 @@ const sideHeroes = computed(() => props.heroPosts.slice(1, 5));
                     </div>
                     <Link
                         :href="mainHero.url"
+                        prefetch
                         class="block text-xl font-bold leading-snug text-white transition hover:text-[var(--site-accent,#F2B705)] sm:text-2xl lg:text-3xl"
                     >
                         {{ mainHero.title }}

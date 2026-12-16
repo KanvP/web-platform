@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -33,17 +35,26 @@ class UserController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        if (is_string($request->input('email'))) {
+            $request->merge(['email' => Str::lower(trim($request->input('email')))]);
+        }
+
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'password' => ['required', 'string', 'min:8'],
+            'password' => ['required', 'string', Password::default()],
             'role' => ['required', Rule::in([User::ROLE_ADMIN, User::ROLE_EDITOR, User::ROLE_VIEWER])],
         ]);
 
-        User::query()->create([
-            ...$data,
-            'email_verified_at' => now(),
+        $user = new User([
+            'name' => $data['name'],
+            'email' => $data['email'],
+            'password' => $data['password'],
         ]);
+        $user->forceFill([
+            'role' => $data['role'],
+            'email_verified_at' => now(),
+        ])->save();
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'ສ້າງບັນຊີຜູ້ໃຊ້ສຳເລັດແລ້ວ.']);
 
@@ -52,10 +63,14 @@ class UserController extends Controller
 
     public function update(Request $request, User $user): RedirectResponse
     {
+        if (is_string($request->input('email'))) {
+            $request->merge(['email' => Str::lower(trim($request->input('email')))]);
+        }
+
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
-            'password' => ['nullable', 'string', 'min:8'],
+            'password' => ['nullable', 'string', Password::default()],
             'role' => ['required', Rule::in([User::ROLE_ADMIN, User::ROLE_EDITOR, User::ROLE_VIEWER])],
         ]);
 
@@ -65,17 +80,16 @@ class UserController extends Controller
             return back();
         }
 
-        $payload = [
+        $user->fill([
             'name' => $data['name'],
             'email' => $data['email'],
-            'role' => $data['role'],
-        ];
+        ]);
 
         if (! empty($data['password'])) {
-            $payload['password'] = $data['password'];
+            $user->password = $data['password'];
         }
 
-        $user->update($payload);
+        $user->forceFill(['role' => $data['role']])->save();
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'ອັບເດດຂໍ້ມູນຜູ້ໃຊ້ສຳເລັດແລ້ວ.']);
 

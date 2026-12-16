@@ -37,19 +37,26 @@ class HandleInertiaRequests extends Middleware
     public function share(Request $request): array
     {
         $isAdmin = $request->is('admin', 'admin/*', 'settings', 'settings/*');
+        $user = $request->user();
 
         return [
             ...parent::share($request),
             'name' => config('app.name'),
             'locale' => fn () => app()->getLocale(),
             'auth' => [
-                'user' => $request->user(),
+                'user' => $user ? [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->role,
+                    'email_verified_at' => $user->email_verified_at,
+                ] : null,
             ],
             'site' => fn () => SiteData::site(),
-            'headerMenus' => fn () => $isAdmin ? [] : SiteData::menus('header'),
-            'footerMenus' => fn () => $isAdmin ? [] : SiteData::menus('footer'),
-            'sidebarWidgets' => fn () => $isAdmin ? [] : SiteData::widgets('sidebar'),
-            'footerWidgets' => fn () => $isAdmin ? [] : SiteData::widgets('footer'),
+            'headerMenus' => fn () => $isAdmin ? [] : SiteData::publicShell()['headerMenus'],
+            'footerMenus' => fn () => $isAdmin ? [] : SiteData::publicShell()['footerMenus'],
+            'sidebarWidgets' => fn () => $isAdmin ? [] : SiteData::publicShell()['sidebarWidgets'],
+            'footerWidgets' => fn () => $isAdmin ? [] : SiteData::publicShell()['footerWidgets'],
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];
     }

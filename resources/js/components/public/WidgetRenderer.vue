@@ -175,7 +175,7 @@ const { t } = useI18n();
                 v-if="!widget.posts || widget.posts.length === 0"
                 class="text-xs text-muted-foreground"
             >
-                ຍັງບໍ່ມີບົດຄວາມ.
+                {{ t('noPostsShort') }}
             </p>
         </div>
 
@@ -214,7 +214,7 @@ const { t } = useI18n();
                 class="flex items-center gap-2 text-xs text-muted-foreground"
             >
                 <FolderOpen class="h-4 w-4" />
-                ຍັງບໍ່ມີໝວດໝູ່.
+                {{ t('noCategories') }}
             </li>
         </ul>
 

@@ -1,10 +1,16 @@
 import { createInertiaApp, router } from '@inertiajs/vue3';
+import { defineAsyncComponent } from 'vue';
 import { initializeTheme } from '@/composables/useAppearance';
-import AppLayout from '@/layouts/AppLayout.vue';
-import AuthLayout from '@/layouts/AuthLayout.vue';
 import PublicLayout from '@/layouts/public/PublicLayout.vue';
-import SettingsLayout from '@/layouts/settings/Layout.vue';
 import { initializeFlashToast } from '@/lib/flashToast';
+
+const AppLayout = defineAsyncComponent(() => import('@/layouts/AppLayout.vue'));
+const AuthLayout = defineAsyncComponent(
+    () => import('@/layouts/AuthLayout.vue'),
+);
+const SettingsLayout = defineAsyncComponent(
+    () => import('@/layouts/settings/Layout.vue'),
+);
 
 const appName = import.meta.env.VITE_APP_NAME || 'Laravel';
 
@@ -75,4 +81,9 @@ router.on('success', (event) => {
         event.detail.page.props.site as { logo_url?: string | null } | undefined
     )?.logo_url;
     applyFavicon(logoUrl);
+
+    const locale = event.detail.page.props.locale as string | undefined;
+    if (locale) {
+        document.documentElement.lang = locale;
+    }
 });

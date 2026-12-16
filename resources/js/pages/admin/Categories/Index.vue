@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { confirmDelete } from '@/lib/confirmDialog';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import {
     ArrowDown,
@@ -12,8 +11,6 @@ import {
 import { ref, watch } from 'vue';
 import LanguageTabs from '@/components/admin/LanguageTabs.vue';
 import InputError from '@/components/InputError.vue';
-import type { AppLocale } from '@/lib/i18n';
-import { showToastModal } from '@/lib/toastModal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -26,6 +23,10 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { confirmDelete } from '@/lib/confirmDialog';
+import type { AppLocale } from '@/lib/i18n';
+import { showToastModal } from '@/lib/toastModal';
+import { getCsrfHeaders } from '@/lib/url';
 import type { CategoryTreeOption } from '@/types';
 
 defineOptions({
@@ -71,19 +72,15 @@ watch(
     },
 );
 
-async function persistOrder(): Promise<void> {
+async function persistOrder(previous: CategoryRow[]): Promise<void> {
     savingOrder.value = true;
     try {
-        const csrf =
-            document
-                .querySelector('meta[name="csrf-token"]')
-                ?.getAttribute('content') ?? '';
         const res = await fetch('/admin/categories/reorder', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 Accept: 'application/json',
-                'X-CSRF-TOKEN': csrf,
+                ...getCsrfHeaders(),
             },
             body: JSON.stringify({
                 ids: categoryList.value.map((c) => c.id),
@@ -97,9 +94,11 @@ async function persistOrder(): Promise<void> {
             }));
             showToastModal('success', 'ບັນທຶກລຳດັບໝວດໝູ່ສຳເລັດແລ້ວ.');
         } else {
+            categoryList.value = previous;
             showToastModal('error', 'ບໍ່ສາມາດບັນທຶກລຳດັບໄດ້.');
         }
     } catch {
+        categoryList.value = previous;
         showToastModal('error', 'ເກີດຂໍ້ຜິດພາດໃນການບັນທຶກລຳດັບ.');
     } finally {
         savingOrder.value = false;
@@ -107,6 +106,7 @@ async function persistOrder(): Promise<void> {
 }
 
 function onRowDragStart(index: number, event: DragEvent): void {
+    if (savingOrder.value) return;
     draggingIndex.value = index;
     if (event.dataTransfer) {
         event.dataTransfer.effectAllowed = 'move';
@@ -124,11 +124,13 @@ function onRowDrop(targetIndex: number): void {
     draggingIndex.value = null;
     dragOverIndex.value = null;
 
-    if (fromIndex === null || fromIndex === targetIndex) return;
+    if (savingOrder.value || fromIndex === null || fromIndex === targetIndex)
+        return;
+    const previous = [...categoryList.value];
     const [moved] = categoryList.value.splice(fromIndex, 1);
     if (moved) {
         categoryList.value.splice(targetIndex, 0, moved);
-        void persistOrder();
+        void persistOrder(previous);
     }
 }
 
@@ -138,12 +140,14 @@ function onRowDragEnd(): void {
 }
 
 function moveCategory(index: number, delta: number): void {
+    if (savingOrder.value) return;
     const target = index + delta;
     if (target < 0 || target >= categoryList.value.length) return;
+    const previous = [...categoryList.value];
     const [moved] = categoryList.value.splice(index, 1);
     if (moved) {
         categoryList.value.splice(target, 0, moved);
-        void persistOrder();
+        void persistOrder(previous);
     }
 }
 
@@ -208,26 +212,28 @@ function openEdit(cat: CategoryRow): void {
 }
 
 function submit(): void {
+    const options = {
+        preserveScroll: true,
+        onSuccess: () => {
+            dialogOpen.value = false;
+        },
+        onError: (errors: Record<string, string>) => {
+            if (errors.name || errors.description) {
+                formLang.value = 'lo';
+            }
+        },
+    };
+
     if (editingId.value) {
         form.transform((data) => ({
             ...data,
             parent_id: data.parent_id ? Number(data.parent_id) : null,
-        })).put(`/admin/categories/${editingId.value}`, {
-            preserveScroll: true,
-            onSuccess: () => {
-                dialogOpen.value = false;
-            },
-        });
+        })).put(`/admin/categories/${editingId.value}`, options);
     } else {
         form.transform((data) => ({
             ...data,
             parent_id: data.parent_id ? Number(data.parent_id) : null,
-        })).post('/admin/categories', {
-            preserveScroll: true,
-            onSuccess: () => {
-                dialogOpen.value = false;
-            },
-        });
+        })).post('/admin/categories', options);
     }
 }
 
@@ -436,6 +442,9 @@ async function remove(cat: CategoryRow): Promise<void> {
                             />
                         </div>
                     </template>
+
+                    <InputError :message="form.errors.name" />
+                    <InputError :message="form.errors.color" />
 
                     <div class="space-y-2">
                         <Label for="cat-parent">ໝວດໝູ່ແມ່ (Parent)</Label>

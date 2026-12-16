@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, usePage } from '@inertiajs/vue3';
 import {
     Bot,
     Eye,
@@ -13,6 +13,7 @@ import {
     Plus,
     Tags,
 } from '@lucide/vue';
+import { computed } from 'vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -56,6 +57,9 @@ defineProps<{
     }>;
     aiEnabled: boolean;
 }>();
+
+const page = usePage();
+const isAdmin = computed(() => page.props.auth.user?.role === 'admin');
 </script>
 
 <template>
@@ -73,12 +77,16 @@ defineProps<{
                 </p>
             </div>
             <div class="flex items-center gap-2">
-                <Button as-child variant="outline">
+                <Button v-if="isAdmin" as-child variant="outline">
                     <Link href="/admin/settings">
                         <Bot class="mr-1.5 h-4 w-4" />
                         AI: {{ aiEnabled ? 'ເປີດໃຊ້ງານ' : 'ປິດໄວ້' }}
                     </Link>
                 </Button>
+                <Badge v-else variant="outline" class="h-9 gap-1.5 px-3 text-sm">
+                    <Bot class="h-4 w-4" />
+                    AI: {{ aiEnabled ? 'ເປີດໃຊ້ງານ' : 'ປິດໄວ້' }}
+                </Badge>
                 <Button as-child>
                     <Link href="/admin/posts/create">
                         <Plus class="mr-1.5 h-4 w-4" />

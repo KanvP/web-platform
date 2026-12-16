@@ -142,40 +142,44 @@ const categoryColor = computed(
         v-else
         class="group flex h-full flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs transition hover:-translate-y-0.5 hover:shadow-md"
     >
-        <Link
-            :href="post.url"
-            prefetch
-            class="relative aspect-16/10 w-full overflow-hidden bg-muted"
-        >
-            <img
-                v-if="post.image_url"
-                :src="post.image_url"
-                :alt="post.title"
-                loading="lazy"
-                decoding="async"
-                class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-            />
-            <div
-                v-else
-                class="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-white/90"
-                :style="{
-                    background: `linear-gradient(135deg, ${categoryColor}, #0f172a)`,
-                }"
-            >
-                <Newspaper class="h-9 w-9 opacity-80" />
-                <span v-if="post.category" class="text-xs font-medium opacity-80">
-                    {{ post.category.name }}
-                </span>
-            </div>
+        <div class="relative aspect-16/10 w-full overflow-hidden bg-muted">
+            <Link :href="post.url" prefetch class="block h-full w-full">
+                <img
+                    v-if="post.image_url"
+                    :src="post.image_url"
+                    :alt="post.title"
+                    loading="lazy"
+                    decoding="async"
+                    class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                />
+                <div
+                    v-else
+                    class="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-white/90"
+                    :style="{
+                        background: `linear-gradient(135deg, ${categoryColor}, #0f172a)`,
+                    }"
+                >
+                    <Newspaper class="h-9 w-9 opacity-80" />
+                    <span
+                        v-if="post.category"
+                        class="text-xs font-medium opacity-80"
+                    >
+                        {{ post.category.name }}
+                    </span>
+                </div>
+            </Link>
             <Link
                 v-if="post.category"
                 :href="post.category.url"
                 class="absolute top-3 left-3 rounded-full px-2.5 py-0.5 text-xs font-semibold text-white shadow-xs"
-                :style="{ backgroundColor: post.category.color || 'var(--site-primary, #C8102E)' }"
+                :style="{
+                    backgroundColor:
+                        post.category.color || 'var(--site-primary, #C8102E)',
+                }"
             >
                 {{ post.category.name }}
             </Link>
-        </Link>
+        </div>
 
         <div class="flex flex-1 flex-col p-4">
             <Link

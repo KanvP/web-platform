@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head, router, usePage } from '@inertiajs/vue3';
 import { Search } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import Pagination from '@/components/public/Pagination.vue';
 import PostCard from '@/components/public/PostCard.vue';
 import WidgetRenderer from '@/components/public/WidgetRenderer.vue';
@@ -18,6 +18,13 @@ const { t } = useI18n();
 const site = computed(() => page.props.site);
 const sidebarWidgets = computed(() => page.props.sidebarWidgets ?? []);
 const searchInput = ref(props.query);
+
+watch(
+    () => props.query,
+    (value) => {
+        searchInput.value = value;
+    },
+);
 
 function submitSearch(): void {
     const q = searchInput.value.trim();

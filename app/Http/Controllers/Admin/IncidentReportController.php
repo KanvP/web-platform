@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\IncidentAttachment;
 use App\Models\IncidentCategory;
 use App\Models\IncidentReport;
+use App\Support\SafeUrl;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -28,7 +29,7 @@ class IncidentReportController extends Controller
         $reports = IncidentReport::query()
             ->with(['attachments', 'handler:id,name'])
             ->when($filters['q'] !== '', function ($query) use ($filters) {
-                $q = '%'.$filters['q'].'%';
+                $q = '%'.addcslashes($filters['q'], '%_\\').'%';
                 $query->where(function ($inner) use ($q) {
                     $inner->where('reference_code', 'like', $q)
                         ->orWhere('title', 'like', $q)
@@ -70,6 +71,7 @@ class IncidentReportController extends Controller
             ]);
 
         $statsRow = IncidentReport::query()
+            ->toBase()
             ->selectRaw("COUNT(*) as total, SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending, SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) as in_progress, SUM(CASE WHEN status = 'resolved' THEN 1 ELSE 0 END) as resolved, SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) as rejected")
             ->first();
 
@@ -137,8 +139,15 @@ class IncidentReportController extends Controller
         $report->load('attachments');
 
         foreach ($report->attachments as $attachment) {
-            if ($attachment->path && Storage::disk('local')->exists($attachment->path)) {
-                Storage::disk('local')->delete($attachment->path);
+            $path = (string) $attachment->path;
+            if (
+                $path !== ''
+                && str_starts_with($path, 'incidents/')
+                && ! str_contains($path, '..')
+                && ! str_contains($path, "\0")
+                && Storage::disk('local')->exists($path)
+            ) {
+                Storage::disk('local')->delete($path);
             }
         }
 
@@ -151,11 +160,22 @@ class IncidentReportController extends Controller
 
     public function downloadAttachment(IncidentAttachment $attachment): StreamedResponse
     {
+        $path = (string) $attachment->path;
+
         abort_unless(
-            $attachment->path && Storage::disk('local')->exists($attachment->path),
+            $path !== ''
+            && str_starts_with($path, 'incidents/')
+            && ! str_contains($path, '..')
+            && ! str_contains($path, "\0")
+            && Storage::disk('local')->exists($path),
             404,
         );
 
-        return Storage::disk('local')->download($attachment->path, $attachment->file_name);
+        $downloadName = SafeUrl::sanitizeFileName((string) $attachment->file_name, 'attachment');
+
+        return Storage::disk('local')->download($path, $downloadName, [
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store, max-age=0',
+        ]);
     }
 }

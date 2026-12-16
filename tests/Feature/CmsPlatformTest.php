@@ -89,15 +89,25 @@ test('role based access control protects admin and admin-only routes', function 
 });
 
 test('html sanitizer strips scripts, event handlers, and javascript urls', function () {
-    $dirty = '<p onclick="alert(1)">Hello</p><script>alert("xss")</script><a href="javascript:alert(2)">Bad</a><a href="https://gov.la">Good</a>';
+    $dirty = '<p onclick="alert(1)" style="position:fixed;inset:0">Hello</p><script>alert("xss")</script><a href="javascript:alert(2)">Bad</a><a href="https://gov.la" target="_blank">Good</a><img src="data:image/svg+xml,<svg onload=alert(1)>"><noscript><img src=x onerror=alert(1)></noscript>';
     $clean = HtmlSanitizer::clean($dirty);
 
     expect($clean)
         ->toContain('<p>Hello</p>')
         ->toContain('https://gov.la')
+        ->toContain('rel="noopener noreferrer"')
         ->not->toContain('<script')
         ->not->toContain('onclick')
-        ->not->toContain('javascript:');
+        ->not->toContain('style=')
+        ->not->toContain('javascript:')
+        ->not->toContain('data:image/svg+xml')
+        ->not->toContain('<noscript');
+
+    // Unbalanced closing </div> must not truncate subsequent content
+    $unbalanced = '<p>Before</p></div><p>After</p>';
+    expect(HtmlSanitizer::clean($unbalanced))
+        ->toContain('Before')
+        ->toContain('After');
 });
 
 test('ai api key is encrypted at rest and decrypted via Setting::getSecret', function () {
@@ -175,6 +185,7 @@ test('authenticated admin can manage posts with cover removal, pdf attachments, 
     ])->assertRedirect(route('admin.posts.index'));
 
     $post = Post::query()->where('title', 'ບົດຄວາມທົດສອບ')->firstOrFail();
+    expect($post->excerpt)->toBe('ບົດສະຫຼຸບ');
     expect($post->body)->not->toContain('<script');
     expect($post->cover_media_id)->toBe($media->id);
     expect($post->attachments()->count())->toBe(1);
@@ -227,6 +238,7 @@ test('authenticated admin can manage posts with cover removal, pdf attachments, 
 
     $createdUser = User::query()->where('email', 'editor-demo@gov.la')->firstOrFail();
     expect($createdUser->role)->toBe(User::ROLE_EDITOR);
+    expect($createdUser->email_verified_at)->not->toBeNull();
 
     $this->delete(route('admin.users.destroy', $createdUser))->assertRedirect();
     expect(User::query()->where('email', 'editor-demo@gov.la')->exists())->toBeFalse();
@@ -503,22 +515,32 @@ test('multi-language locale switcher separates posts by lo, en, zh, and vi', fun
     $this->post(route('locale.switch'), ['locale' => 'en'])->assertRedirect();
     $this->get(route('home'))
         ->assertOk()
-        ->assertSee('English Policy Update')
-        ->assertDontSee('中文新闻更新')
-        ->assertDontSee('Cập nhật chính sách tiếng Việt');
+        ->assertInertia(fn ($page) => $page
+            ->component('public/Home')
+            ->where('locale', 'en')
+            ->has('heroPosts', 1)
+            ->where('heroPosts.0.title', 'English Policy Update')
+        );
 
     // Switch locale to Vietnamese
     $this->post(route('locale.switch'), ['locale' => 'vi'])->assertRedirect();
     $this->get(route('home'))
         ->assertOk()
-        ->assertSee('Cập nhật chính sách tiếng Việt')
-        ->assertDontSee('English Policy Update');
+        ->assertInertia(fn ($page) => $page
+            ->component('public/Home')
+            ->where('locale', 'vi')
+            ->has('heroPosts', 1)
+            ->where('heroPosts.0.title', 'Cập nhật chính sách tiếng Việt')
+        );
 
     // Admin filter by locale works
     $this->get(route('admin.posts.index', ['locale' => 'zh']))
         ->assertOk()
-        ->assertSee('中文新闻更新')
-        ->assertDontSee('English Policy Update');
+        ->assertInertia(fn ($page) => $page
+            ->component('admin/Posts/Index')
+            ->has('posts.data', 1)
+            ->where('posts.data.0.title', '中文新闻更新')
+        );
 });
 
 test('categories, menus, widgets, and site settings store and render 4-language translations', function () {
@@ -598,4 +620,89 @@ test('categories, menus, widgets, and site settings store and render 4-language 
 
     $tag = Tag::query()->where('name', 'Digital')->firstOrFail();
     expect($tag->locale)->toBe('en');
+});
+
+test('security hardening blocks dangerous uploads, ssrf, unsafe urls, and verifies user access', function () {
+    Storage::fake('public');
+
+    $admin = User::factory()->admin()->create();
+    $this->actingAs($admin);
+
+    // Block dangerous file uploads (.svg, .html, .php)
+    $svg = UploadedFile::fake()->create('xss.svg', 10, 'image/svg+xml');
+    $html = UploadedFile::fake()->create('evil.html', 10, 'text/html');
+
+    $this->post(route('admin.media.store'), ['files' => [$svg]])
+        ->assertSessionHasErrors('files.0');
+
+    $this->postJson(route('admin.media.quick-upload'), ['file' => $html])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('file');
+
+    // Block SSRF base URLs and unsafe social links in settings
+    $this->put(route('admin.settings.update'), [
+        'site_name' => 'Portal',
+        'social_facebook' => 'javascript:alert(1)',
+        'ai_provider' => 'custom',
+        'ai_base_url' => 'http://169.254.169.254/latest/meta-data',
+        'ai_model' => 'gpt-4o-mini',
+    ])->assertSessionHasErrors(['social_facebook', 'ai_base_url']);
+
+    // Changing ai_base_url host clears existing API key to prevent exfiltration
+    Setting::put('ai_base_url', 'https://api.openai.com/v1');
+    Setting::putSecret('ai_api_key', 'sk-original-secret-key');
+
+    $this->put(route('admin.settings.update'), [
+        'site_name' => 'Portal',
+        'ai_provider' => 'custom',
+        'ai_base_url' => 'https://example.org/v1',
+        'ai_model' => 'gpt-4o-mini',
+    ])->assertRedirect();
+
+    expect(Setting::getSecret('ai_api_key'))->toBe('');
+
+    // Block javascript: URLs and cross-location parent in menus
+    $this->post(route('admin.menus.store'), [
+        'title' => 'Bad Link',
+        'type' => 'custom',
+        'url' => 'javascript:alert(1)',
+        'location' => 'header',
+    ])->assertSessionHasErrors('url');
+
+    $headerMenu = Menu::query()->create([
+        'title' => 'Header Item',
+        'type' => 'custom',
+        'url' => '/',
+        'location' => 'header',
+        'is_active' => true,
+    ]);
+
+    $this->post(route('admin.menus.store'), [
+        'title' => 'Footer Child',
+        'type' => 'custom',
+        'url' => '/about',
+        'location' => 'footer',
+        'parent_id' => $headerMenu->id,
+    ])->assertSessionHasErrors('parent_id');
+
+    // Admin-created users receive lowercased email + email_verified_at and can access /admin
+    $this->post(route('admin.users.store'), [
+        'name' => 'Mixed Case Editor',
+        'email' => 'Editor.Case@Gov.LA',
+        'password' => 'StrongPass123!',
+        'role' => User::ROLE_EDITOR,
+    ])->assertRedirect();
+
+    $editor = User::query()->where('email', 'editor.case@gov.la')->firstOrFail();
+    expect($editor->email_verified_at)->not->toBeNull();
+    $this->actingAs($editor)->get(route('admin.dashboard'))->assertOk();
+
+    // Viewer redirected from /dashboard to home instead of 403
+    $viewer = User::factory()->viewer()->create();
+    $this->actingAs($viewer)->get(route('dashboard'))->assertRedirect(route('home'));
+
+    // LocaleController ignores external Referer
+    $this->from('https://evil.example/phish')
+        ->post(route('locale.switch'), ['locale' => 'en'])
+        ->assertRedirect(route('home'));
 });

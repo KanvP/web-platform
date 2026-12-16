@@ -16,6 +16,9 @@ class IncidentCategory extends Model
         'is_active',
     ];
 
+    /**
+     * @return array<string, string>
+     */
     protected function casts(): array
     {
         return [
@@ -35,14 +38,24 @@ class IncidentCategory extends Model
             }
         }
 
-        return $this->{$field};
+        $fallback = $this->getAttribute($field);
+
+        return is_string($fallback) ? $fallback : null;
     }
 
+    /**
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('is_active', true);
     }
 
+    /**
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
     public function scopeOrdered(Builder $query): Builder
     {
         return $query->orderBy('sort_order')->orderBy('id');

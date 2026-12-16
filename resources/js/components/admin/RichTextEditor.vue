@@ -1,8 +1,4 @@
 <script setup lang="ts">
-import Link from '@tiptap/extension-link';
-import Underline from '@tiptap/extension-underline';
-import StarterKit from '@tiptap/starter-kit';
-import { EditorContent, useEditor } from '@tiptap/vue-3';
 import {
     Bold,
     Heading2,
@@ -17,6 +13,8 @@ import {
     Undo,
     Unlink,
 } from '@lucide/vue';
+import StarterKit from '@tiptap/starter-kit';
+import { EditorContent, useEditor } from '@tiptap/vue-3';
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { Button } from '@/components/ui/button';
 import {
@@ -28,6 +26,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { normalizeEditorLink } from '@/lib/url';
 
 const props = defineProps<{
     modelValue: string;
@@ -40,18 +39,19 @@ const emit = defineEmits<{
 const linkDialogOpen = ref(false);
 const linkUrl = ref('');
 const linkText = ref('');
+const linkError = ref('');
 const linkNewTab = ref(true);
 const isEditingExistingLink = ref(false);
 
 const editor = useEditor({
     content: props.modelValue || '',
     extensions: [
-        StarterKit,
-        Underline,
-        Link.configure({
-            openOnClick: false,
-            HTMLAttributes: {
-                rel: 'noopener noreferrer',
+        StarterKit.configure({
+            link: {
+                openOnClick: false,
+                HTMLAttributes: {
+                    rel: 'noopener noreferrer',
+                },
             },
         }),
     ],
@@ -91,6 +91,7 @@ function openLinkDialog(): void {
     isEditingExistingLink.value = editor.value.isActive('link');
     linkUrl.value = previousUrl;
     linkText.value = selectedText;
+    linkError.value = '';
     linkNewTab.value = attrs.target ? attrs.target === '_blank' : true;
     linkDialogOpen.value = true;
 }
@@ -98,13 +99,22 @@ function openLinkDialog(): void {
 function saveLink(): void {
     if (!editor.value) return;
 
-    const url = linkUrl.value.trim();
-    if (!url) {
+    const normalized = normalizeEditorLink(linkUrl.value);
+    if (normalized === '') {
         removeLink();
         return;
     }
 
+    if (normalized === null) {
+        linkError.value =
+            'URL ບໍ່ຖືກຕ້ອງ (ຕ້ອງເປັນ https://, http://, mailto:, tel:, / ຫຼື #).';
+        return;
+    }
+
+    linkError.value = '';
+    const url = normalized;
     const target = linkNewTab.value ? '_blank' : null;
+    const rel = linkNewTab.value ? 'noopener noreferrer' : null;
     const { from, to } = editor.value.state.selection;
     const hasSelection = from !== to;
     const text = linkText.value.trim();
@@ -123,6 +133,7 @@ function saveLink(): void {
                         attrs: {
                             href: url,
                             target,
+                            rel,
                         },
                     },
                 ],
@@ -293,9 +304,12 @@ function btnClass(active: boolean): string {
                     <Input
                         id="editor-link-url"
                         v-model="linkUrl"
-                        placeholder="example.gov.la ຫຼື /news/..."
+                        placeholder="https://example.gov.la ຫຼື /news/..."
                         required
                     />
+                    <p v-if="linkError" class="text-xs text-destructive">
+                        {{ linkError }}
+                    </p>
                 </div>
 
                 <div v-if="!isEditingExistingLink" class="space-y-2">

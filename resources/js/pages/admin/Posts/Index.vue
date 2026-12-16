@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { confirmDelete } from '@/lib/confirmDialog';
 import { Head, Link, router } from '@inertiajs/vue3';
 import {
     ExternalLink,
@@ -10,13 +9,14 @@ import {
     Star,
     Trash2,
 } from '@lucide/vue';
-import { ref } from 'vue';
-import Pagination from '@/components/public/Pagination.vue';
+import { ref, watch } from 'vue';
 import LocaleFlag from '@/components/LocaleFlag.vue';
+import Pagination from '@/components/public/Pagination.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { confirmDelete } from '@/lib/confirmDialog';
 import { SUPPORTED_LOCALES } from '@/lib/i18n';
 import type { CategoryTreeOption, Paginated } from '@/types';
 
@@ -69,6 +69,16 @@ const q = ref(props.filters.q);
 const status = ref(props.filters.status);
 const categoryId = ref(props.filters.category_id);
 const localeFilter = ref(props.filters.locale ?? '');
+
+watch(
+    () => props.filters,
+    (next) => {
+        q.value = next.q;
+        status.value = next.status;
+        categoryId.value = next.category_id;
+        localeFilter.value = next.locale ?? '';
+    },
+);
 
 function applyFilters(): void {
     router.get(
@@ -318,6 +328,7 @@ async function deletePost(post: AdminPostRow): Promise<void> {
                                             <a
                                                 :href="`/news/${post.slug}`"
                                                 target="_blank"
+                                                rel="noopener noreferrer"
                                             >
                                                 <ExternalLink class="h-4 w-4" />
                                             </a>

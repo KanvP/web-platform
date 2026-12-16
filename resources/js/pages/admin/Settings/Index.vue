@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { Head, useForm } from '@inertiajs/vue3';
 import { Bot, CheckCircle2, Globe, Save, Upload, XCircle } from '@lucide/vue';
-import { ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import LanguageTabs from '@/components/admin/LanguageTabs.vue';
 import InputError from '@/components/InputError.vue';
-import type { AppLocale } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import {
     Card,
@@ -15,6 +14,8 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import type { AppLocale } from '@/lib/i18n';
+import { getCsrfHeaders } from '@/lib/url';
 
 defineOptions({
     layout: {
@@ -83,8 +84,20 @@ const props = defineProps<{
 
 const settingsLang = ref<AppLocale>('lo');
 const logoPreview = ref<string | null>(props.settings.site_logo_url);
+let logoObjectUrl: string | null = null;
 const testingAi = ref(false);
 const aiTestResult = ref<{ ok: boolean; message: string } | null>(null);
+
+function revokeLogoObjectUrl(): void {
+    if (logoObjectUrl) {
+        URL.revokeObjectURL(logoObjectUrl);
+        logoObjectUrl = null;
+    }
+}
+
+onBeforeUnmount(() => {
+    revokeLogoObjectUrl();
+});
 
 const form = useForm({
     site_name: props.settings.site_name || '',
@@ -129,6 +142,16 @@ const form = useForm({
     remove_logo: false,
     remove_ai_api_key: false,
 });
+
+watch(
+    () => props.settings.site_logo_url,
+    (next) => {
+        if (!form.logo) {
+            revokeLogoObjectUrl();
+            logoPreview.value = next;
+        }
+    },
+);
 
 const providerPresets: Record<
     string,
@@ -191,6 +214,18 @@ const providerPresets: Record<
     },
 };
 
+const activeProviderModels = computed(
+    () => providerPresets[form.ai_provider]?.models ?? [],
+);
+
+function isModelSelected(model: string): boolean {
+    return form.ai_model === model;
+}
+
+function selectModel(model: string): void {
+    form.ai_model = model;
+}
+
 function onProviderChange(): void {
     const preset = providerPresets[form.ai_provider];
     if (preset) {
@@ -203,13 +238,17 @@ function onLogoSelected(event: Event): void {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0] ?? null;
     if (file) {
+        revokeLogoObjectUrl();
         form.logo = file;
         form.remove_logo = false;
-        logoPreview.value = URL.createObjectURL(file);
+        logoObjectUrl = URL.createObjectURL(file);
+        logoPreview.value = logoObjectUrl;
     }
+    input.value = '';
 }
 
 function removeLogo(): void {
+    revokeLogoObjectUrl();
     form.logo = null;
     form.remove_logo = true;
     logoPreview.value = null;
@@ -223,10 +262,24 @@ function submit(): void {
         forceFormData: true,
         preserveScroll: true,
         onSuccess: () => {
+            revokeLogoObjectUrl();
             form.ai_api_key = '';
             form.remove_ai_api_key = false;
             form.logo = null;
             form.remove_logo = false;
+            logoPreview.value = props.settings.site_logo_url;
+        },
+        onError: (errors: Record<string, string>) => {
+            if (
+                errors.site_name ||
+                errors.site_tagline ||
+                errors.site_description ||
+                errors.site_footer_text ||
+                errors.contact_address ||
+                errors.ai_chat_title
+            ) {
+                settingsLang.value = 'lo';
+            }
         },
     });
 }
@@ -235,17 +288,25 @@ async function testAiConnection(): Promise<void> {
     testingAi.value = true;
     aiTestResult.value = null;
     try {
-        const csrf =
-            document
-                .querySelector('meta[name="csrf-token"]')
-                ?.getAttribute('content') ?? '';
         const res = await fetch('/admin/settings/test-ai', {
             method: 'POST',
             headers: {
                 Accept: 'application/json',
-                'X-CSRF-TOKEN': csrf,
+                ...getCsrfHeaders(),
             },
         });
+        if (!res.ok) {
+            const payload = (await res.json().catch(() => null)) as {
+                message?: string;
+            } | null;
+            aiTestResult.value = {
+                ok: false,
+                message:
+                    payload?.message ||
+                    `ເກີດຂໍ້ຜິດພາດ (${res.status}) ໃນການທົດສອບການເຊື່ອມຕໍ່.`,
+            };
+            return;
+        }
         aiTestResult.value = (await res.json()) as {
             ok: boolean;
             message: string;
@@ -435,6 +496,7 @@ async function testAiConnection(): Promise<void> {
                                     class="font-mono"
                                 />
                             </div>
+                            <InputError :message="form.errors.site_primary_color" />
                         </div>
                         <div class="space-y-2">
                             <Label for="accent_color">ສີເສີມ (Accent)</Label>
@@ -450,6 +512,7 @@ async function testAiConnection(): Promise<void> {
                                     class="font-mono"
                                 />
                             </div>
+                            <InputError :message="form.errors.site_accent_color" />
                         </div>
                     </div>
 
@@ -539,16 +602,20 @@ async function testAiConnection(): Promise<void> {
                         <Input
                             id="social_facebook"
                             v-model="form.social_facebook"
-                            placeholder="facebook.com/page"
+                            type="url"
+                            placeholder="https://facebook.com/page"
                         />
+                        <InputError :message="form.errors.social_facebook" />
                     </div>
                     <div class="space-y-2">
                         <Label for="social_youtube">YouTube URL</Label>
                         <Input
                             id="social_youtube"
                             v-model="form.social_youtube"
-                            placeholder="youtube.com/@channel"
+                            type="url"
+                            placeholder="https://youtube.com/@channel"
                         />
+                        <InputError :message="form.errors.social_youtube" />
                     </div>
                 </CardContent>
             </Card>
@@ -610,20 +677,20 @@ async function testAiConnection(): Promise<void> {
                         <Label for="ai_model">Model Name *</Label>
                         <Input id="ai_model" v-model="form.ai_model" required />
                         <div
-                            v-if="providerPresets[form.ai_provider]?.models"
+                            v-if="activeProviderModels.length > 0"
                             class="flex flex-wrap gap-1 pt-0.5"
                         >
                             <button
-                                v-for="m in providerPresets[form.ai_provider].models"
+                                v-for="m in activeProviderModels"
                                 :key="m"
                                 type="button"
                                 class="rounded-md border px-2 py-0.5 font-mono text-[11px] transition"
                                 :class="
-                                    form.ai_model === m
+                                    isModelSelected(m)
                                         ? 'border-primary bg-primary/10 text-primary'
                                         : 'border-border text-muted-foreground hover:bg-muted'
                                 "
-                                @click="form.ai_model = m"
+                                @click="selectModel(m)"
                             >
                                 {{ m }}
                             </button>
@@ -702,6 +769,7 @@ async function testAiConnection(): Promise<void> {
                                 min="0"
                                 max="2"
                             />
+                            <InputError :message="form.errors.ai_temperature" />
                         </div>
                         <div class="space-y-2">
                             <Label for="ai_max_tokens">Max Tokens</Label>
@@ -712,6 +780,7 @@ async function testAiConnection(): Promise<void> {
                                 min="100"
                                 max="4000"
                             />
+                            <InputError :message="form.errors.ai_max_tokens" />
                         </div>
                     </div>
                 </div>

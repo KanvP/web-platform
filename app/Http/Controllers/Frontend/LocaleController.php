@@ -21,12 +21,16 @@ class LocaleController extends Controller
         app()->setLocale($locale);
 
         $previous = url()->previous();
+        $previousHost = parse_url($previous, PHP_URL_HOST);
         $previousPath = parse_url($previous, PHP_URL_PATH) ?: '/';
+        $isSameHost = ! is_string($previousHost) || strcasecmp($previousHost, $request->getHost()) === 0;
 
-        $redirect = str_starts_with($previousPath, '/news/')
+        $redirect = (! $isSameHost || str_starts_with($previousPath, '/news/'))
             ? to_route('home')
             : back();
 
-        return $redirect->withCookie(cookie('app_locale', $locale, 60 * 24 * 365));
+        return $redirect->withCookie(
+            cookie('app_locale', $locale, 60 * 24 * 365, '/', null, $request->isSecure(), true, false, 'lax'),
+        );
     }
 }

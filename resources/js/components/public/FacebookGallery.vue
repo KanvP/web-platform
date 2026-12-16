@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronLeft, ChevronRight, Images, X } from '@lucide/vue';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from '@/lib/i18n';
 import type { PostImage } from '@/types';
 
@@ -49,13 +49,24 @@ function onKeydown(event: KeyboardEvent): void {
     }
 }
 
+watch(
+    () => props.images,
+    () => {
+        if (lightboxIndex.value !== null) {
+            closeLightbox();
+        }
+    },
+);
+
 onMounted(() => {
     window.addEventListener('keydown', onKeydown);
 });
 
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', onKeydown);
-    document.body.style.overflow = '';
+    if (lightboxIndex.value !== null) {
+        document.body.style.overflow = '';
+    }
 });
 </script>
 
@@ -87,7 +98,9 @@ onBeforeUnmount(() => {
             >
                 <img
                     :src="images[0].url"
-                    :alt="images[0].caption || 'ພາບກິດຈະກຳ'"
+                    :alt="images[0].caption || t('galleryTitle')"
+                    loading="lazy"
+                    decoding="async"
                     class="max-h-[480px] w-full object-cover transition duration-300 group-hover:scale-[1.02]"
                 />
                 <p
@@ -113,7 +126,9 @@ onBeforeUnmount(() => {
             >
                 <img
                     :src="img.url"
-                    :alt="img.caption || `ພາບກິດຈະກຳ ${idx + 1}`"
+                    :alt="img.caption || `${t('galleryTitle')} ${idx + 1}`"
+                    loading="lazy"
+                    decoding="async"
                     class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                 />
             </button>
@@ -131,7 +146,9 @@ onBeforeUnmount(() => {
             >
                 <img
                     :src="images[0].url"
-                    :alt="images[0].caption || 'ພາບກິດຈະກຳ 1'"
+                    :alt="images[0].caption || `${t('galleryTitle')} 1`"
+                    loading="lazy"
+                    decoding="async"
                     class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                 />
             </button>
@@ -144,7 +161,9 @@ onBeforeUnmount(() => {
             >
                 <img
                     :src="img.url"
-                    :alt="img.caption || `ພາບກິດຈະກຳ ${idx + 2}`"
+                    :alt="img.caption || `${t('galleryTitle')} ${idx + 2}`"
+                    loading="lazy"
+                    decoding="async"
                     class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                 />
             </button>
@@ -164,7 +183,9 @@ onBeforeUnmount(() => {
             >
                 <img
                     :src="img.url"
-                    :alt="img.caption || `ພາບກິດຈະກຳ ${idx + 1}`"
+                    :alt="img.caption || `${t('galleryTitle')} ${idx + 1}`"
+                    loading="lazy"
+                    decoding="async"
                     class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                 />
             </button>
@@ -197,7 +218,9 @@ onBeforeUnmount(() => {
                 >
                     <img
                         :src="img.url"
-                        :alt="img.caption || `ພາບກິດຈະກຳ ${idx + 3}`"
+                        :alt="img.caption || `${t('galleryTitle')} ${idx + 3}`"
+                        loading="lazy"
+                        decoding="async"
                         class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                     />
                     <div
@@ -224,12 +247,12 @@ onBeforeUnmount(() => {
                     class="flex items-center justify-between px-4 py-3 text-sm"
                 >
                     <span class="font-medium text-white/80">
-                        ຮູບທີ {{ lightboxIndex + 1 }} / {{ count }}
+                        {{ t('photoIndex') }} {{ lightboxIndex + 1 }} / {{ count }}
                     </span>
                     <button
                         type="button"
                         class="rounded-full bg-white/10 p-2 text-white transition hover:bg-white/20"
-                        aria-label="ປິດ"
+                        :aria-label="t('close')"
                         @click="closeLightbox"
                     >
                         <X class="h-5 w-5" />
@@ -245,7 +268,7 @@ onBeforeUnmount(() => {
                         v-if="count > 1"
                         type="button"
                         class="absolute left-3 z-10 rounded-full bg-white/15 p-2.5 text-white transition hover:bg-white/30 sm:left-5"
-                        aria-label="ຮູບກ່ອນໜ້າ"
+                        :aria-label="t('prevPhoto')"
                         @click.stop="prev"
                     >
                         <ChevronLeft class="h-6 w-6" />
@@ -253,7 +276,7 @@ onBeforeUnmount(() => {
 
                     <img
                         :src="activeImage.url"
-                        :alt="activeImage.caption || 'ພາບກິດຈະກຳ'"
+                        :alt="activeImage.caption || t('galleryTitle')"
                         class="max-h-[75vh] max-w-full rounded-lg object-contain shadow-2xl"
                     />
 
@@ -261,7 +284,7 @@ onBeforeUnmount(() => {
                         v-if="count > 1"
                         type="button"
                         class="absolute right-3 z-10 rounded-full bg-white/15 p-2.5 text-white transition hover:bg-white/30 sm:right-5"
-                        aria-label="ຮູບຖັດໄປ"
+                        :aria-label="t('nextPhoto')"
                         @click.stop="next"
                     >
                         <ChevronRight class="h-6 w-6" />
@@ -296,6 +319,8 @@ onBeforeUnmount(() => {
                             <img
                                 :src="img.url"
                                 :alt="img.caption || `Thumbnail ${idx + 1}`"
+                                loading="lazy"
+                                decoding="async"
                                 class="h-full w-full object-cover"
                             />
                         </button>

@@ -17,17 +17,25 @@ class CategoryController extends Controller
 {
     public function index(): Response
     {
-        $categories = Category::query()
+        $all = Category::query()
             ->with('parent')
             ->withCount('posts')
-            ->get()
-            ->keyBy('id');
+            ->ordered()
+            ->get();
 
-        $rows = collect(Category::treeOptions())
-            ->map(function (array $option) use ($categories): array {
-                $category = $categories->get($option['id']);
+        $byParent = $all->groupBy(fn (Category $category) => $category->parent_id ?? 0);
+        $visited = [];
+        $rows = [];
+        $parents = [];
 
-                return [
+        $walk = function (int $parentId, int $depth = 0) use (&$walk, &$visited, &$rows, &$parents, $byParent): void {
+            foreach ($byParent->get($parentId, collect()) as $category) {
+                if (isset($visited[$category->id])) {
+                    continue;
+                }
+                $visited[$category->id] = true;
+
+                $rows[] = [
                     'id' => $category->id,
                     'name' => $category->name,
                     'slug' => $category->slug,
@@ -39,15 +47,24 @@ class CategoryController extends Controller
                     'sort_order' => $category->sort_order,
                     'is_active' => $category->is_active,
                     'posts_count' => $category->posts_count,
-                    'depth' => $option['depth'],
+                    'depth' => $depth,
                 ];
-            })
-            ->values()
-            ->all();
+
+                $parents[] = [
+                    'id' => (int) $category->id,
+                    'name' => (string) $category->name,
+                    'depth' => $depth,
+                ];
+
+                $walk((int) $category->id, $depth + 1);
+            }
+        };
+
+        $walk(0);
 
         return Inertia::render('admin/Categories/Index', [
             'categories' => $rows,
-            'parents' => Category::treeOptions(),
+            'parents' => $parents,
         ]);
     }
 
@@ -99,11 +116,7 @@ class CategoryController extends Controller
             'ids.*' => ['integer', 'exists:categories,id'],
         ]);
 
-        foreach (array_values($data['ids']) as $index => $id) {
-            Category::query()
-                ->whereKey($id)
-                ->update(['sort_order' => $index + 1]);
-        }
+        SiteData::batchReorder('categories', $data['ids']);
 
         SiteData::flushCache();
 
@@ -128,7 +141,7 @@ class CategoryController extends Controller
             'translations' => ['nullable', 'array'],
             'translations.*.name' => ['nullable', 'string', 'max:255'],
             'translations.*.description' => ['nullable', 'string', 'max:2000'],
-            'color' => ['nullable', 'string', 'max:20'],
+            'color' => ['nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'sort_order' => ['nullable', 'integer', 'min:0', 'max:9999'],
             'is_active' => ['nullable', 'boolean'],
         ]);

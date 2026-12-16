@@ -206,61 +206,6 @@
     text-decoration: underline;
 }
 
-/* Polished Sonner Toast Styling for Lao Typography */
-[data-sonner-toaster] {
-    position: fixed !important;
-    z-index: 99999 !important;
-    font-family: var(--font-sans) !important;
-}
-
-[data-sonner-toast].cms-toast {
-    display: flex !important;
-    align-items: flex-start !important;
-    gap: 0.75rem !important;
-    padding: 0.875rem 2.25rem 0.875rem 1rem !important;
-    border-radius: 0.875rem !important;
-    box-shadow:
-        0 10px 25px -5px rgb(0 0 0 / 0.12),
-        0 4px 10px -4px rgb(0 0 0 / 0.08) !important;
-    min-width: 320px;
-    max-width: min(440px, calc(100vw - 2rem));
-    line-height: 1.55 !important;
-}
-
-[data-sonner-toast].cms-toast [data-icon] {
-    margin-top: 0.1rem;
-    width: auto !important;
-    height: auto !important;
-}
-
-[data-sonner-toast].cms-toast .cms-toast-title {
-    font-size: 0.925rem !important;
-    font-weight: 700 !important;
-    line-height: 1.45 !important;
-}
-
-[data-sonner-toast].cms-toast .cms-toast-description {
-    font-size: 0.835rem !important;
-    line-height: 1.55 !important;
-    margin-top: 0.15rem !important;
-    opacity: 0.9 !important;
-}
-
-[data-sonner-toast].cms-toast .cms-toast-close {
-    left: auto !important;
-    right: 0.55rem !important;
-    top: 0.55rem !important;
-    transform: none !important;
-    border: none !important;
-    background: transparent !important;
-    opacity: 0.6;
-    transition: opacity 0.15s ease;
-}
-
-[data-sonner-toast].cms-toast .cms-toast-close:hover {
-    opacity: 1;
-}
-
 @keyframes header-orb-float-a {
     0%,
     100% {
@@ -312,14 +257,17 @@
 
 .header-orb-a {
     animation: header-orb-float-a 12s ease-in-out infinite;
+    will-change: transform, opacity;
 }
 
 .header-orb-b {
     animation: header-orb-float-b 15s ease-in-out infinite;
+    will-change: transform, opacity;
 }
 
 .header-shimmer {
     animation: header-shimmer-sweep 9s ease-in-out infinite;
+    will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {

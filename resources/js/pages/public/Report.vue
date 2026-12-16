@@ -15,9 +15,10 @@ import {
     Upload,
     X,
 } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import InputError from '@/components/InputError.vue';
 import { useI18n } from '@/lib/i18n';
+import { collectFieldErrors } from '@/lib/url';
 
 interface TrackedReport {
     reference_code: string;
@@ -56,6 +57,20 @@ const site = computed(() => page.props.site);
 const trackInput = ref(props.refQuery ?? '');
 const copiedRef = ref(false);
 const isDragging = ref(false);
+let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+watch(
+    () => props.refQuery,
+    (val) => {
+        trackInput.value = val ?? '';
+    },
+);
+
+onBeforeUnmount(() => {
+    if (copyTimer) {
+        clearTimeout(copyTimer);
+    }
+});
 
 const form = useForm({
     category: props.categories[0]?.slug ?? 'general',
@@ -155,12 +170,20 @@ function searchTracking(): void {
     });
 }
 
+const attachmentsError = computed(() =>
+    collectFieldErrors(form.errors, 'attachments'),
+);
+
 async function copyReference(code: string): Promise<void> {
     try {
         await navigator.clipboard.writeText(code);
         copiedRef.value = true;
-        setTimeout(() => {
+        if (copyTimer) {
+            clearTimeout(copyTimer);
+        }
+        copyTimer = setTimeout(() => {
             copiedRef.value = false;
+            copyTimer = null;
         }, 2000);
     } catch {
         // ignore
@@ -395,7 +418,7 @@ async function copyReference(code: string): Promise<void> {
                             </button>
                         </li>
                     </ul>
-                    <InputError :message="form.errors.attachments" />
+                    <InputError :message="attachmentsError" />
                 </div>
 
                 <!-- Reporter Info -->
