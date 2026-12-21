@@ -44,7 +44,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { collectFieldErrors, getCsrfHeaders } from '@/lib/url';
+import { collectFieldErrors, formatBytes, getCsrfHeaders } from '@/lib/url';
 import type { CategoryTreeOption, PostAttachment, PostImage } from '@/types';
 
 const RichTextEditor = defineAsyncComponent(
@@ -565,12 +565,6 @@ async function saveTag(): Promise<void> {
     } finally {
         tagSaving.value = false;
     }
-}
-
-function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function submit(): void {

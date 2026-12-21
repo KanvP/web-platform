@@ -158,11 +158,7 @@ class MenuController extends Controller
             'is_active' => ['nullable', 'boolean'],
         ]);
 
-        $data['translations'] = collect(['en', 'zh', 'vi'])->mapWithKeys(fn (string $lang) => [
-            $lang => [
-                'title' => trim((string) data_get($data, "translations.{$lang}.title", '')),
-            ],
-        ])->all();
+        $data['translations'] = Menu::normalizeTranslations($data['translations'] ?? [], ['title']);
 
         $data['url'] = $data['type'] === 'custom' ? trim((string) $data['url']) : null;
         $data['target_id'] = $data['type'] === 'custom' ? null : ($data['target_id'] ?? null);

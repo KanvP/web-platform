@@ -16,6 +16,7 @@ import FacebookGallery from '@/components/public/FacebookGallery.vue';
 import PostCard from '@/components/public/PostCard.vue';
 import WidgetRenderer from '@/components/public/WidgetRenderer.vue';
 import { useI18n } from '@/lib/i18n';
+import { formatBytes } from '@/lib/url';
 import type { PostDetail, PostSummary } from '@/types';
 
 const props = defineProps<{
@@ -35,12 +36,6 @@ onBeforeUnmount(() => {
         clearTimeout(copyTimer);
     }
 });
-
-function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 async function copyLink(): Promise<void> {
     try {

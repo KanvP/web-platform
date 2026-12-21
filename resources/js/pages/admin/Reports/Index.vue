@@ -35,6 +35,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { confirmDelete } from '@/lib/confirmDialog';
 import type { AppLocale } from '@/lib/i18n';
+import { formatBytes } from '@/lib/url';
 import type { Paginated } from '@/types';
 
 defineOptions({
@@ -205,12 +206,6 @@ function statusClass(status: string): string {
         default:
             return 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300';
     }
-}
-
-function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function applyFilters(): void {

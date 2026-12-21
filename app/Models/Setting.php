@@ -75,14 +75,23 @@ class Setting extends Model
      */
     public static function putMany(array $values, string $group = 'general'): void
     {
-        static::withoutEvents(function () use ($values, $group): void {
-            foreach ($values as $key => $value) {
-                static::query()->updateOrCreate(
-                    ['key' => $key],
-                    ['value' => $value, 'group' => $group],
-                );
-            }
-        });
+        if ($values === []) {
+            return;
+        }
+
+        $now = now();
+        $rows = [];
+        foreach ($values as $key => $value) {
+            $rows[] = [
+                'key' => (string) $key,
+                'value' => $value === null ? null : (string) $value,
+                'group' => $group,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
+        static::query()->upsert($rows, ['key'], ['value', 'group', 'updated_at']);
 
         self::flushCache();
     }

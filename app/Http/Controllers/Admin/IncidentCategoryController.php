@@ -14,29 +14,12 @@ class IncidentCategoryController extends Controller
 {
     public function store(Request $request): RedirectResponse
     {
-        $data = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'color' => ['nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'is_active' => ['nullable', 'boolean'],
-            'translations' => ['nullable', 'array'],
-            'translations.*.name' => ['nullable', 'string', 'max:255'],
-        ]);
-
-        $translations = collect(['en', 'zh', 'vi'])->mapWithKeys(fn (string $lang) => [
-            $lang => [
-                'name' => trim((string) data_get($data, "translations.{$lang}.name", '')),
-            ],
-        ])->all();
-
-        $nextOrder = ((int) IncidentCategory::query()->max('sort_order')) + 1;
+        $payload = $this->validated($request);
 
         IncidentCategory::query()->create([
-            'slug' => Slugger::make($data['name'], IncidentCategory::class, maxLength: 45),
-            'name' => trim($data['name']),
-            'translations' => $translations,
-            'color' => ($data['color'] ?? null) ?: '#C8102E',
-            'sort_order' => $nextOrder,
-            'is_active' => (bool) ($data['is_active'] ?? true),
+            ...$payload,
+            'slug' => Slugger::make($payload['name'], IncidentCategory::class, maxLength: 45),
+            'sort_order' => ((int) IncidentCategory::query()->max('sort_order')) + 1,
         ]);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'ເພີ່ມປະເພດບັນຫາສຳເລັດແລ້ວ.']);
@@ -46,26 +29,7 @@ class IncidentCategoryController extends Controller
 
     public function update(Request $request, IncidentCategory $incidentCategory): RedirectResponse
     {
-        $data = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'color' => ['nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'is_active' => ['nullable', 'boolean'],
-            'translations' => ['nullable', 'array'],
-            'translations.*.name' => ['nullable', 'string', 'max:255'],
-        ]);
-
-        $translations = collect(['en', 'zh', 'vi'])->mapWithKeys(fn (string $lang) => [
-            $lang => [
-                'name' => trim((string) data_get($data, "translations.{$lang}.name", '')),
-            ],
-        ])->all();
-
-        $incidentCategory->update([
-            'name' => trim($data['name']),
-            'translations' => $translations,
-            'color' => ($data['color'] ?? null) ?: '#C8102E',
-            'is_active' => (bool) ($data['is_active'] ?? true),
-        ]);
+        $incidentCategory->update($this->validated($request));
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'ອັບເດດປະເພດບັນຫາສຳເລັດແລ້ວ.']);
 
@@ -93,5 +57,26 @@ class IncidentCategoryController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => 'ຈັດລຳດັບປະເພດບັນຫາສຳເລັດແລ້ວ.']);
 
         return back();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function validated(Request $request): array
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'color' => ['nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'is_active' => ['nullable', 'boolean'],
+            'translations' => ['nullable', 'array'],
+            'translations.*.name' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        return [
+            'name' => trim($data['name']),
+            'translations' => IncidentCategory::normalizeTranslations($data['translations'] ?? [], ['name']),
+            'color' => ($data['color'] ?? null) ?: '#C8102E',
+            'is_active' => (bool) ($data['is_active'] ?? true),
+        ];
     }
 }

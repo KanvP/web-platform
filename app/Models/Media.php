@@ -2,11 +2,15 @@
 
 namespace App\Models;
 
+use App\Support\SafeUrl;
 use App\Support\SiteData;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use RuntimeException;
 
 class Media extends Model
 {
@@ -80,5 +84,34 @@ class Media extends Model
     public function isImage(): bool
     {
         return str_starts_with((string) $this->mime_type, 'image/');
+    }
+
+    /**
+     * Store an uploaded file on the public disk and create a sanitized Media record.
+     */
+    public static function storeUploaded(
+        UploadedFile $file,
+        ?int $userId = null,
+        ?string $altText = null,
+        string $directory = 'media',
+        string $fallbackName = 'media',
+    ): self {
+        $path = $file->store($directory, 'public');
+        if (! is_string($path) || $path === '') {
+            throw new RuntimeException('Failed to store uploaded file.');
+        }
+
+        $originalName = SafeUrl::sanitizeFileName($file->getClientOriginalName(), $fallbackName);
+        $baseName = Str::limit(pathinfo($originalName, PATHINFO_FILENAME) ?: $fallbackName, 255, '');
+
+        return static::query()->create([
+            'user_id' => $userId,
+            'name' => $baseName,
+            'file_name' => $originalName,
+            'path' => $path,
+            'mime_type' => $file->getMimeType(),
+            'size' => $file->getSize() ?: 0,
+            'alt_text' => $altText,
+        ]);
     }
 }

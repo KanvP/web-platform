@@ -11,7 +11,7 @@ import {
     Upload,
     X,
 } from '@lucide/vue';
-import { computed, ref, watch } from 'vue';
+import { ref } from 'vue';
 import LanguageTabs from '@/components/admin/LanguageTabs.vue';
 import InputError from '@/components/InputError.vue';
 import { Badge } from '@/components/ui/badge';
@@ -26,10 +26,9 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useSortableList } from '@/composables/useSortableList';
 import { confirmDelete } from '@/lib/confirmDialog';
 import type { AppLocale } from '@/lib/i18n';
-import { showToastModal } from '@/lib/toastModal';
-import { getCsrfHeaders } from '@/lib/url';
 import type { CategoryTreeOption } from '@/types';
 
 defineOptions({
@@ -93,104 +92,23 @@ const activeTab = ref<'sidebar' | 'home_main' | 'footer'>('sidebar');
 const dialogOpen = ref(false);
 const editingId = ref<number | null>(null);
 const formLang = ref<AppLocale>('lo');
-const widgetList = ref<WidgetRow[]>([...props.widgets]);
-const draggingIndex = ref<number | null>(null);
-const dragOverIndex = ref<number | null>(null);
-const savingOrder = ref(false);
-
-watch(
-    () => props.widgets,
-    (next) => {
-        widgetList.value = [...next];
-    },
-);
-
-const filteredWidgets = computed(() =>
-    widgetList.value.filter((w) => w.location === activeTab.value),
-);
-
-async function persistTabOrder(reorderedTab: WidgetRow[]): Promise<void> {
-    const previous = [...widgetList.value];
-    const others = widgetList.value.filter((w) => w.location !== activeTab.value);
-    const updatedTab = reorderedTab.map((item, idx) => ({
-        ...item,
-        sort_order: idx + 1,
-    }));
-    widgetList.value = [...others, ...updatedTab];
-
-    savingOrder.value = true;
-    try {
-        const res = await fetch('/admin/widgets/reorder', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Accept: 'application/json',
-                ...getCsrfHeaders(),
-            },
-            body: JSON.stringify({
-                ids: updatedTab.map((w) => w.id),
-            }),
-        });
-
-        if (res.ok) {
-            showToastModal('success', 'ບັນທຶກລຳດັບວິດເຈັດສຳເລັດແລ້ວ.');
-        } else {
-            widgetList.value = previous;
-            showToastModal('error', 'ບໍ່ສາມາດບັນທຶກລຳດັບໄດ້.');
-        }
-    } catch {
-        widgetList.value = previous;
-        showToastModal('error', 'ເກີດຂໍ້ຜິດພາດໃນການບັນທຶກລຳດັບ.');
-    } finally {
-        savingOrder.value = false;
-    }
-}
-
-function onRowDragStart(index: number, event: DragEvent): void {
-    if (savingOrder.value) return;
-    draggingIndex.value = index;
-    if (event.dataTransfer) {
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', String(index));
-    }
-}
-
-function onRowDragOver(index: number): void {
-    if (draggingIndex.value === null || draggingIndex.value === index) return;
-    dragOverIndex.value = index;
-}
-
-function onRowDrop(targetIndex: number): void {
-    const fromIndex = draggingIndex.value;
-    draggingIndex.value = null;
-    dragOverIndex.value = null;
-
-    if (savingOrder.value || fromIndex === null || fromIndex === targetIndex)
-        return;
-    const current = [...filteredWidgets.value];
-    const [moved] = current.splice(fromIndex, 1);
-    if (moved) {
-        current.splice(targetIndex, 0, moved);
-        void persistTabOrder(current);
-    }
-}
-
-function onRowDragEnd(): void {
-    draggingIndex.value = null;
-    dragOverIndex.value = null;
-}
-
-function moveWidget(index: number, delta: number): void {
-    if (savingOrder.value) return;
-    const current = [...filteredWidgets.value];
-    const target = index + delta;
-    if (target < 0 || target >= current.length) return;
-    const [moved] = current.splice(index, 1);
-    if (moved) {
-        current.splice(target, 0, moved);
-        void persistTabOrder(current);
-    }
-}
+const {
+    items: widgetList,
+    visibleItems: filteredWidgets,
+    draggingIndex,
+    dragOverIndex,
+    savingOrder,
+    onRowDragStart,
+    onRowDragOver,
+    onRowDrop,
+    onRowDragEnd,
+    moveItem: moveWidget,
+} = useSortableList<WidgetRow>({
+    source: () => props.widgets,
+    endpoint: '/admin/widgets/reorder',
+    successMessage: 'ບັນທຶກລຳດັບວິດເຈັດສຳເລັດແລ້ວ.',
+    filter: (w) => w.location === activeTab.value,
+});
 
 const showMediaPicker = ref(false);
 const imagePreview = ref<string | null>(null);

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasTranslations;
 use App\Support\SiteData;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -25,6 +26,8 @@ use Illuminate\Support\Facades\Cache;
  */
 class Category extends Model
 {
+    use HasTranslations;
+
     protected $fillable = [
         'parent_id',
         'name',
@@ -52,21 +55,6 @@ class Category extends Model
             'sort_order' => 'integer',
             'translations' => 'array',
         ];
-    }
-
-    public function translated(string $field, ?string $locale = null): ?string
-    {
-        $locale = $locale ?? app()->getLocale();
-        if ($locale !== 'lo') {
-            $value = data_get($this->translations, "{$locale}.{$field}");
-            if (is_string($value) && trim($value) !== '') {
-                return $value;
-            }
-        }
-
-        $fallback = $this->getAttribute($field);
-
-        return is_string($fallback) ? $fallback : null;
     }
 
     /**
@@ -112,41 +100,13 @@ class Category extends Model
     }
 
     /**
-     * All descendant ids, including this category (resolved in-memory from cached parent map).
+     * All descendant ids, including this category (resolved in-memory from cached category map).
      *
      * @return array<int, int>
      */
     public function descendantIds(): array
     {
-        /** @var array<int, array<int, int>> $childrenByParent */
-        $childrenByParent = Cache::remember('site.categories.parents', SiteData::CACHE_TTL_SECONDS, function (): array {
-            $map = [];
-            foreach (static::query()->get(['id', 'parent_id']) as $cat) {
-                $parentId = (int) ($cat->parent_id ?? 0);
-                $map[$parentId][] = (int) $cat->id;
-            }
-
-            return $map;
-        });
-
-        $startId = (int) $this->id;
-        $ids = [$startId];
-        $visited = [$startId => true];
-        $queue = [$startId];
-
-        while ($queue !== []) {
-            $current = array_shift($queue);
-            foreach ($childrenByParent[$current] ?? [] as $childId) {
-                if (isset($visited[$childId])) {
-                    continue;
-                }
-                $visited[$childId] = true;
-                $ids[] = $childId;
-                $queue[] = $childId;
-            }
-        }
-
-        return $ids;
+        return SiteData::categoryDescendantIds((int) $this->id);
     }
 
     /**

@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasTranslations;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 class IncidentCategory extends Model
 {
+    use HasTranslations;
+
     protected $fillable = [
         'slug',
         'name',
@@ -26,21 +29,6 @@ class IncidentCategory extends Model
             'sort_order' => 'integer',
             'is_active' => 'boolean',
         ];
-    }
-
-    public function translated(string $field, ?string $locale = null): ?string
-    {
-        $locale = $locale ?? app()->getLocale();
-        if ($locale !== 'lo') {
-            $value = data_get($this->translations, "{$locale}.{$field}");
-            if (is_string($value) && trim($value) !== '') {
-                return $value;
-            }
-        }
-
-        $fallback = $this->getAttribute($field);
-
-        return is_string($fallback) ? $fallback : null;
     }
 
     /**

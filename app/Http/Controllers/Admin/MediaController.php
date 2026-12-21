@@ -4,16 +4,13 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Media;
-use App\Support\SafeUrl;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
-use RuntimeException;
 
 class MediaController extends Controller
 {
@@ -75,7 +72,7 @@ class MediaController extends Controller
 
         if (is_array($files)) {
             foreach ($files as $file) {
-                $this->createMediaFromUpload($file, $request->user()?->id, is_string($altText) && $altText !== '' ? $altText : null);
+                Media::storeUploaded($file, $request->user()?->id, is_string($altText) && $altText !== '' ? $altText : null);
             }
         }
 
@@ -97,7 +94,7 @@ class MediaController extends Controller
         }
 
         $altText = $request->input('alt_text');
-        $media = $this->createMediaFromUpload($file, $request->user()?->id, is_string($altText) && $altText !== '' ? $altText : null);
+        $media = Media::storeUploaded($file, $request->user()?->id, is_string($altText) && $altText !== '' ? $altText : null);
 
         return response()->json([
             'media' => [
@@ -138,26 +135,5 @@ class MediaController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => 'ລຶບສື່ສຳເລັດແລ້ວ.']);
 
         return back();
-    }
-
-    protected function createMediaFromUpload(UploadedFile $file, ?int $userId, ?string $altText): Media
-    {
-        $path = $file->store('media', 'public');
-        if (! is_string($path) || $path === '') {
-            throw new RuntimeException('Failed to store uploaded media file.');
-        }
-
-        $originalName = SafeUrl::sanitizeFileName($file->getClientOriginalName(), 'media');
-        $baseName = Str::limit(pathinfo($originalName, PATHINFO_FILENAME) ?: 'media', 255, '');
-
-        return Media::query()->create([
-            'user_id' => $userId,
-            'name' => $baseName,
-            'file_name' => $originalName,
-            'path' => $path,
-            'mime_type' => $file->getMimeType(),
-            'size' => $file->getSize() ?: 0,
-            'alt_text' => $altText,
-        ]);
     }
 }

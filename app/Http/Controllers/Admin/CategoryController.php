@@ -146,12 +146,7 @@ class CategoryController extends Controller
             'is_active' => ['nullable', 'boolean'],
         ]);
 
-        $data['translations'] = collect(['en', 'zh', 'vi'])->mapWithKeys(fn (string $lang) => [
-            $lang => [
-                'name' => trim((string) data_get($data, "translations.{$lang}.name", '')),
-                'description' => trim((string) data_get($data, "translations.{$lang}.description", '')),
-            ],
-        ])->all();
+        $data['translations'] = Category::normalizeTranslations($data['translations'] ?? [], ['name', 'description']);
 
         $data['parent_id'] = $data['parent_id'] ?? null;
         $data['sort_order'] = $data['sort_order'] ?? 0;

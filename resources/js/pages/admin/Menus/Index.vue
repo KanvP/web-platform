@@ -23,10 +23,9 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useSortableList } from '@/composables/useSortableList';
 import { confirmDelete } from '@/lib/confirmDialog';
 import type { AppLocale } from '@/lib/i18n';
-import { showToastModal } from '@/lib/toastModal';
-import { getCsrfHeaders } from '@/lib/url';
 import type { CategoryTreeOption } from '@/types';
 
 defineOptions({
@@ -64,104 +63,23 @@ const activeTab = ref<'header' | 'footer'>('header');
 const dialogOpen = ref(false);
 const editingId = ref<number | null>(null);
 const formLang = ref<AppLocale>('lo');
-const menuList = ref<MenuRow[]>([...props.menus]);
-const draggingIndex = ref<number | null>(null);
-const dragOverIndex = ref<number | null>(null);
-const savingOrder = ref(false);
-
-watch(
-    () => props.menus,
-    (next) => {
-        menuList.value = [...next];
-    },
-);
-
-const filteredMenus = computed(() =>
-    menuList.value.filter((m) => m.location === activeTab.value),
-);
-
-async function persistTabOrder(reorderedTab: MenuRow[]): Promise<void> {
-    const previous = [...menuList.value];
-    const others = menuList.value.filter((m) => m.location !== activeTab.value);
-    const updatedTab = reorderedTab.map((item, idx) => ({
-        ...item,
-        sort_order: idx + 1,
-    }));
-    menuList.value = [...others, ...updatedTab];
-
-    savingOrder.value = true;
-    try {
-        const res = await fetch('/admin/menus/reorder', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Accept: 'application/json',
-                ...getCsrfHeaders(),
-            },
-            body: JSON.stringify({
-                ids: updatedTab.map((m) => m.id),
-            }),
-        });
-
-        if (res.ok) {
-            showToastModal('success', 'ບັນທຶກລຳດັບເມນູສຳເລັດແລ້ວ.');
-        } else {
-            menuList.value = previous;
-            showToastModal('error', 'ບໍ່ສາມາດບັນທຶກລຳດັບໄດ້.');
-        }
-    } catch {
-        menuList.value = previous;
-        showToastModal('error', 'ເກີດຂໍ້ຜິດພາດໃນການບັນທຶກລຳດັບ.');
-    } finally {
-        savingOrder.value = false;
-    }
-}
-
-function onRowDragStart(index: number, event: DragEvent): void {
-    if (savingOrder.value) return;
-    draggingIndex.value = index;
-    if (event.dataTransfer) {
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', String(index));
-    }
-}
-
-function onRowDragOver(index: number): void {
-    if (draggingIndex.value === null || draggingIndex.value === index) return;
-    dragOverIndex.value = index;
-}
-
-function onRowDrop(targetIndex: number): void {
-    const fromIndex = draggingIndex.value;
-    draggingIndex.value = null;
-    dragOverIndex.value = null;
-
-    if (savingOrder.value || fromIndex === null || fromIndex === targetIndex)
-        return;
-    const current = [...filteredMenus.value];
-    const [moved] = current.splice(fromIndex, 1);
-    if (moved) {
-        current.splice(targetIndex, 0, moved);
-        void persistTabOrder(current);
-    }
-}
-
-function onRowDragEnd(): void {
-    draggingIndex.value = null;
-    dragOverIndex.value = null;
-}
-
-function moveMenu(index: number, delta: number): void {
-    if (savingOrder.value) return;
-    const current = [...filteredMenus.value];
-    const target = index + delta;
-    if (target < 0 || target >= current.length) return;
-    const [moved] = current.splice(index, 1);
-    if (moved) {
-        current.splice(target, 0, moved);
-        void persistTabOrder(current);
-    }
-}
+const {
+    items: menuList,
+    visibleItems: filteredMenus,
+    draggingIndex,
+    dragOverIndex,
+    savingOrder,
+    onRowDragStart,
+    onRowDragOver,
+    onRowDrop,
+    onRowDragEnd,
+    moveItem: moveMenu,
+} = useSortableList<MenuRow>({
+    source: () => props.menus,
+    endpoint: '/admin/menus/reorder',
+    successMessage: 'ບັນທຶກລຳດັບເມນູສຳເລັດແລ້ວ.',
+    filter: (m) => m.location === activeTab.value,
+});
 
 const form = useForm({
     title: '',

@@ -8,7 +8,7 @@ import {
     Plus,
     Trash2,
 } from '@lucide/vue';
-import { ref, watch } from 'vue';
+import { ref } from 'vue';
 import LanguageTabs from '@/components/admin/LanguageTabs.vue';
 import InputError from '@/components/InputError.vue';
 import { Badge } from '@/components/ui/badge';
@@ -23,10 +23,9 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useSortableList } from '@/composables/useSortableList';
 import { confirmDelete } from '@/lib/confirmDialog';
 import type { AppLocale } from '@/lib/i18n';
-import { showToastModal } from '@/lib/toastModal';
-import { getCsrfHeaders } from '@/lib/url';
 import type { CategoryTreeOption } from '@/types';
 
 defineOptions({
@@ -60,96 +59,21 @@ const props = defineProps<{
     parents: CategoryTreeOption[];
 }>();
 
-const categoryList = ref<CategoryRow[]>([...props.categories]);
-const draggingIndex = ref<number | null>(null);
-const dragOverIndex = ref<number | null>(null);
-const savingOrder = ref(false);
-
-watch(
-    () => props.categories,
-    (next) => {
-        categoryList.value = [...next];
-    },
-);
-
-async function persistOrder(previous: CategoryRow[]): Promise<void> {
-    savingOrder.value = true;
-    try {
-        const res = await fetch('/admin/categories/reorder', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Accept: 'application/json',
-                ...getCsrfHeaders(),
-            },
-            body: JSON.stringify({
-                ids: categoryList.value.map((c) => c.id),
-            }),
-        });
-
-        if (res.ok) {
-            categoryList.value = categoryList.value.map((item, idx) => ({
-                ...item,
-                sort_order: idx + 1,
-            }));
-            showToastModal('success', 'ບັນທຶກລຳດັບໝວດໝູ່ສຳເລັດແລ້ວ.');
-        } else {
-            categoryList.value = previous;
-            showToastModal('error', 'ບໍ່ສາມາດບັນທຶກລຳດັບໄດ້.');
-        }
-    } catch {
-        categoryList.value = previous;
-        showToastModal('error', 'ເກີດຂໍ້ຜິດພາດໃນການບັນທຶກລຳດັບ.');
-    } finally {
-        savingOrder.value = false;
-    }
-}
-
-function onRowDragStart(index: number, event: DragEvent): void {
-    if (savingOrder.value) return;
-    draggingIndex.value = index;
-    if (event.dataTransfer) {
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', String(index));
-    }
-}
-
-function onRowDragOver(index: number): void {
-    if (draggingIndex.value === null || draggingIndex.value === index) return;
-    dragOverIndex.value = index;
-}
-
-function onRowDrop(targetIndex: number): void {
-    const fromIndex = draggingIndex.value;
-    draggingIndex.value = null;
-    dragOverIndex.value = null;
-
-    if (savingOrder.value || fromIndex === null || fromIndex === targetIndex)
-        return;
-    const previous = [...categoryList.value];
-    const [moved] = categoryList.value.splice(fromIndex, 1);
-    if (moved) {
-        categoryList.value.splice(targetIndex, 0, moved);
-        void persistOrder(previous);
-    }
-}
-
-function onRowDragEnd(): void {
-    draggingIndex.value = null;
-    dragOverIndex.value = null;
-}
-
-function moveCategory(index: number, delta: number): void {
-    if (savingOrder.value) return;
-    const target = index + delta;
-    if (target < 0 || target >= categoryList.value.length) return;
-    const previous = [...categoryList.value];
-    const [moved] = categoryList.value.splice(index, 1);
-    if (moved) {
-        categoryList.value.splice(target, 0, moved);
-        void persistOrder(previous);
-    }
-}
+const {
+    items: categoryList,
+    draggingIndex,
+    dragOverIndex,
+    savingOrder,
+    onRowDragStart,
+    onRowDragOver,
+    onRowDrop,
+    onRowDragEnd,
+    moveItem: moveCategory,
+} = useSortableList<CategoryRow>({
+    source: () => props.categories,
+    endpoint: '/admin/categories/reorder',
+    successMessage: 'ບັນທຶກລຳດັບໝວດໝູ່ສຳເລັດແລ້ວ.',
+});
 
 const dialogOpen = ref(false);
 const editingId = ref<number | null>(null);

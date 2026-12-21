@@ -10,6 +10,8 @@ use App\Models\Post;
 use App\Models\Setting;
 use App\Models\Tag;
 use App\Models\Widget;
+use Closure;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -35,7 +37,6 @@ class SiteData
     {
         self::$memo = [];
 
-        Cache::forget('site.categories.parents');
         Cache::forget('site.categories.map');
         Cache::forget('site.categories.tree_options');
         Cache::forget('site.sitemap');
@@ -52,6 +53,29 @@ class SiteData
     }
 
     /**
+     * In-request memoized cache helper.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $resolver
+     * @return T
+     */
+    protected static function remember(string $key, Closure $resolver): mixed
+    {
+        if (array_key_exists($key, self::$memo)) {
+            /** @var T $cached */
+            $cached = self::$memo[$key];
+
+            return $cached;
+        }
+
+        /** @var T $value */
+        $value = Cache::remember($key, self::CACHE_TTL_SECONDS, $resolver);
+
+        return self::$memo[$key] = $value;
+    }
+
+    /**
      * Combined public shell payload (menus + sidebar/footer widgets) in a single cache lookup per locale.
      *
      * @return array{
@@ -63,64 +87,70 @@ class SiteData
      */
     public static function publicShell(?string $locale = null): array
     {
-        $locale = $locale ?? app()->getLocale();
-        $key = "site.shell.{$locale}";
+        $locale ??= app()->getLocale();
 
-        if (isset(self::$memo[$key]) && is_array(self::$memo[$key])) {
-            /** @var array{headerMenus: array<int, array<string, mixed>>, footerMenus: array<int, array<string, mixed>>, sidebarWidgets: array<int, array<string, mixed>>, footerWidgets: array<int, array<string, mixed>>} $cached */
-            $cached = self::$memo[$key];
-
-            return $cached;
-        }
-
-        /** @var array{headerMenus: array<int, array<string, mixed>>, footerMenus: array<int, array<string, mixed>>, sidebarWidgets: array<int, array<string, mixed>>, footerWidgets: array<int, array<string, mixed>>} $shell */
-        $shell = Cache::remember($key, self::CACHE_TTL_SECONDS, fn (): array => [
+        return self::remember("site.shell.{$locale}", fn (): array => [
             'headerMenus' => self::buildMenus('header', $locale),
             'footerMenus' => self::buildMenus('footer', $locale),
             'sidebarWidgets' => self::buildWidgets('sidebar', $locale),
             'footerWidgets' => self::buildWidgets('footer', $locale),
         ]);
-
-        self::$memo[$key] = $shell;
-
-        return $shell;
     }
 
     /**
-     * Cached category map for zero-query breadcrumb resolution.
+     * Cached category map for zero-query breadcrumbs, descendants, menus, and widgets.
      *
-     * @return array<int, array{id: int, parent_id: int|null, name: string, slug: string, translations: array<string, mixed>|null}>
+     * @return array<int, array{id: int, parent_id: int|null, name: string, slug: string, color: string|null, is_active: bool, translations: array<string, mixed>|null}>
      */
     public static function categoryMap(): array
     {
-        $key = 'site.categories.map';
-
-        if (isset(self::$memo[$key]) && is_array(self::$memo[$key])) {
-            /** @var array<int, array{id: int, parent_id: int|null, name: string, slug: string, translations: array<string, mixed>|null}> $map */
-            $map = self::$memo[$key];
-
-            return $map;
-        }
-
-        /** @var array<int, array{id: int, parent_id: int|null, name: string, slug: string, translations: array<string, mixed>|null}> $map */
-        $map = Cache::remember($key, self::CACHE_TTL_SECONDS, function (): array {
+        return self::remember('site.categories.map', function (): array {
             $result = [];
-            foreach (Category::query()->get(['id', 'parent_id', 'name', 'slug', 'translations']) as $category) {
+            foreach (Category::query()->get(['id', 'parent_id', 'name', 'slug', 'color', 'is_active', 'translations']) as $category) {
                 $result[(int) $category->id] = [
                     'id' => (int) $category->id,
                     'parent_id' => $category->parent_id !== null ? (int) $category->parent_id : null,
                     'name' => (string) $category->name,
                     'slug' => (string) $category->slug,
+                    'color' => $category->color,
+                    'is_active' => (bool) $category->is_active,
                     'translations' => $category->translations,
                 ];
             }
 
             return $result;
         });
+    }
 
-        self::$memo[$key] = $map;
+    /**
+     * Resolve all descendant category IDs (including self) in-memory from categoryMap().
+     *
+     * @return array<int, int>
+     */
+    public static function categoryDescendantIds(int $categoryId): array
+    {
+        $childrenByParent = [];
+        foreach (self::categoryMap() as $cat) {
+            $childrenByParent[$cat['parent_id'] ?? 0][] = $cat['id'];
+        }
 
-        return $map;
+        $ids = [$categoryId];
+        $visited = [$categoryId => true];
+        $queue = [$categoryId];
+
+        while ($queue !== []) {
+            $current = array_shift($queue);
+            foreach ($childrenByParent[$current] ?? [] as $childId) {
+                if (isset($visited[$childId])) {
+                    continue;
+                }
+                $visited[$childId] = true;
+                $ids[] = $childId;
+                $queue[] = $childId;
+            }
+        }
+
+        return $ids;
     }
 
     /**
@@ -134,7 +164,7 @@ class SiteData
             return [];
         }
 
-        $locale = $locale ?? app()->getLocale();
+        $locale ??= app()->getLocale();
         $map = self::categoryMap();
         $crumbs = [];
         $visited = [];
@@ -144,16 +174,8 @@ class SiteData
             $visited[$currentId] = true;
             $item = $map[$currentId];
 
-            $name = $item['name'];
-            if ($locale !== 'lo') {
-                $localized = data_get($item['translations'], "{$locale}.name");
-                if (is_string($localized) && trim($localized) !== '') {
-                    $name = $localized;
-                }
-            }
-
             array_unshift($crumbs, [
-                'name' => $name,
+                'name' => self::resolveLocalized($item['name'], $item['translations'], 'name', $locale),
                 'slug' => $item['slug'],
                 'url' => route('category.show', $item['slug']),
             ]);
@@ -171,17 +193,7 @@ class SiteData
      */
     public static function home(string $locale): array
     {
-        $key = "site.home.{$locale}";
-
-        if (isset(self::$memo[$key]) && is_array(self::$memo[$key])) {
-            /** @var array<string, mixed> $cached */
-            $cached = self::$memo[$key];
-
-            return $cached;
-        }
-
-        /** @var array<string, mixed> $payload */
-        $payload = Cache::remember($key, self::CACHE_TTL_SECONDS, function () use ($locale): array {
+        return self::remember("site.home.{$locale}", function () use ($locale): array {
             $heroPosts = Post::query()
                 ->summaryColumns()
                 ->forLocale($locale)
@@ -202,20 +214,23 @@ class SiteData
                 ->take(9)
                 ->get();
 
+            $activeCategories = 0;
+            foreach (self::categoryMap() as $cat) {
+                if ($cat['is_active']) {
+                    $activeCategories++;
+                }
+            }
+
             return [
                 'heroPosts' => $heroPosts->map(fn (Post $post) => PostPresenter::summary($post, $locale))->all(),
                 'latestPosts' => $latestPosts->map(fn (Post $post) => PostPresenter::summary($post, $locale))->all(),
                 'homeWidgets' => self::widgets('home_main', $locale),
                 'stats' => [
                     'posts' => Post::query()->forLocale($locale)->published()->count(),
-                    'categories' => Category::query()->active()->count(),
+                    'categories' => $activeCategories,
                 ],
             ];
         });
-
-        self::$memo[$key] = $payload;
-
-        return $payload;
     }
 
     /**
@@ -235,22 +250,9 @@ class SiteData
      */
     public static function menus(string $location, ?string $locale = null): array
     {
-        $locale = $locale ?? app()->getLocale();
-        $key = "site.menus.{$location}.{$locale}";
+        $locale ??= app()->getLocale();
 
-        if (isset(self::$memo[$key]) && is_array(self::$memo[$key])) {
-            /** @var array<int, array<string, mixed>> $cached */
-            $cached = self::$memo[$key];
-
-            return $cached;
-        }
-
-        /** @var array<int, array<string, mixed>> $result */
-        $result = Cache::remember($key, self::CACHE_TTL_SECONDS, fn (): array => self::buildMenus($location, $locale));
-
-        self::$memo[$key] = $result;
-
-        return $result;
+        return self::remember("site.menus.{$location}.{$locale}", fn (): array => self::buildMenus($location, $locale));
     }
 
     /**
@@ -260,22 +262,9 @@ class SiteData
      */
     public static function widgets(string $location, ?string $locale = null): array
     {
-        $locale = $locale ?? app()->getLocale();
-        $key = "site.widgets.{$location}.{$locale}";
+        $locale ??= app()->getLocale();
 
-        if (isset(self::$memo[$key]) && is_array(self::$memo[$key])) {
-            /** @var array<int, array<string, mixed>> $cached */
-            $cached = self::$memo[$key];
-
-            return $cached;
-        }
-
-        /** @var array<int, array<string, mixed>> $result */
-        $result = Cache::remember($key, self::CACHE_TTL_SECONDS, fn (): array => self::buildWidgets($location, $locale));
-
-        self::$memo[$key] = $result;
-
-        return $result;
+        return self::remember("site.widgets.{$location}.{$locale}", fn (): array => self::buildWidgets($location, $locale));
     }
 
     /**
@@ -293,48 +282,45 @@ class SiteData
             return [];
         }
 
-        $categories = Category::query()
-            ->whereIn('id', $items->where('type', 'category')->pluck('target_id')->filter())
-            ->pluck('slug', 'id');
-
-        $posts = Post::query()
-            ->whereIn('id', $items->where('type', 'post')->pluck('target_id')->filter())
-            ->pluck('slug', 'id');
+        $categoryMap = self::categoryMap();
+        $postIds = $items->where('type', 'post')->pluck('target_id')->filter()->unique()->all();
+        $posts = $postIds !== []
+            ? Post::query()->whereIn('id', $postIds)->pluck('slug', 'id')
+            : collect();
 
         $byParent = $items->groupBy(fn (Menu $item) => $item->parent_id ?? 0);
         $visited = [];
 
-        $build = function (int $parentId) use (&$build, &$visited, $byParent, $categories, $posts, $locale): array {
-            return $byParent->get($parentId, collect())
-                ->filter(function (Menu $item) use (&$visited): bool {
-                    if (isset($visited[$item->id])) {
-                        return false;
-                    }
-                    $visited[$item->id] = true;
+        $build = function (int $parentId) use (&$build, &$visited, $byParent, $categoryMap, $posts, $locale): array {
+            $result = [];
 
-                    return true;
-                })
-                ->map(function (Menu $item) use ($build, $categories, $posts, $locale): array {
-                    $url = match ($item->type) {
-                        'category' => isset($categories[$item->target_id])
-                            ? route('category.show', $categories[$item->target_id])
-                            : '#',
-                        'post' => isset($posts[$item->target_id])
-                            ? route('news.show', $posts[$item->target_id])
-                            : '#',
-                        default => SafeUrl::isSafeLink($item->url) ? (string) $item->url : '#',
-                    };
+            foreach ($byParent->get($parentId, collect()) as $item) {
+                if (isset($visited[$item->id])) {
+                    continue;
+                }
+                $visited[$item->id] = true;
 
-                    return [
-                        'id' => $item->id,
-                        'title' => $item->translated('title', $locale),
-                        'url' => $url,
-                        'type' => $item->type,
-                        'children' => $build($item->id),
-                    ];
-                })
-                ->values()
-                ->all();
+                $targetId = (int) ($item->target_id ?? 0);
+                $url = match ($item->type) {
+                    'category' => isset($categoryMap[$targetId])
+                        ? route('category.show', $categoryMap[$targetId]['slug'])
+                        : '#',
+                    'post' => isset($posts[$targetId])
+                        ? route('news.show', $posts[$targetId])
+                        : '#',
+                    default => SafeUrl::isSafeLink($item->url) ? (string) $item->url : '#',
+                };
+
+                $result[] = [
+                    'id' => $item->id,
+                    'title' => $item->translated('title', $locale),
+                    'url' => $url,
+                    'type' => $item->type,
+                    'children' => $build($item->id),
+                ];
+            }
+
+            return $result;
         };
 
         return $build(0);
@@ -345,20 +331,59 @@ class SiteData
      */
     protected static function buildWidgets(string $location, string $locale): array
     {
-        return Widget::query()
+        $widgets = Widget::query()
             ->location($location)
             ->active()
             ->ordered()
-            ->get(['id', 'title', 'type', 'content', 'translations', 'settings'])
-            ->map(fn (Widget $widget) => self::presentWidget($widget, $locale))
+            ->get(['id', 'title', 'type', 'content', 'translations', 'settings']);
+
+        if ($widgets->isEmpty()) {
+            return [];
+        }
+
+        // Batch-preload referenced media and posts across all widgets in this location (eliminates N+1).
+        $mediaIds = $widgets
+            ->where('type', 'image')
+            ->map(fn (Widget $w) => (int) ($w->settings['media_id'] ?? 0))
+            ->filter(fn (int $id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        $postIds = $widgets
+            ->where('type', 'post')
+            ->map(fn (Widget $w) => (int) ($w->settings['post_id'] ?? 0))
+            ->filter(fn (int $id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        /** @var Collection<int, Media> $mediaMap */
+        $mediaMap = $mediaIds !== []
+            ? Media::query()->whereIn('id', $mediaIds)->get(['id', 'path', 'alt_text'])->keyBy('id')
+            : collect();
+
+        /** @var Collection<int, Post> $postMap */
+        $postMap = $postIds !== []
+            ? Post::query()->summaryColumns()->published()->with(self::POST_CARD_RELATIONS)->whereIn('id', $postIds)->get()->keyBy('id')
+            : collect();
+
+        return $widgets
+            ->map(fn (Widget $widget) => self::presentWidget($widget, $locale, $mediaMap, $postMap))
             ->all();
     }
 
     /**
+     * @param  Collection<int, Media>  $mediaMap
+     * @param  Collection<int, Post>  $postMap
      * @return array<string, mixed>
      */
-    protected static function presentWidget(Widget $widget, string $locale = 'lo'): array
-    {
+    protected static function presentWidget(
+        Widget $widget,
+        string $locale,
+        Collection $mediaMap,
+        Collection $postMap,
+    ): array {
         $settings = $widget->settings ?? [];
         $limit = (int) ($settings['limit'] ?? 5);
 
@@ -370,8 +395,8 @@ class SiteData
             'settings' => $settings,
         ];
 
-        if ($widget->type === 'latest_posts') {
-            $data['posts'] = Post::query()
+        match ($widget->type) {
+            'latest_posts' => $data['posts'] = Post::query()
                 ->summaryColumns()
                 ->forLocale($locale)
                 ->latestPublished()
@@ -379,67 +404,20 @@ class SiteData
                 ->take(max(1, min($limit, 24)))
                 ->get()
                 ->map(fn (Post $post) => PostPresenter::summary($post, $locale))
-                ->all();
-        }
+                ->all(),
 
-        if ($widget->type === 'category_posts') {
-            $categoryId = (int) ($settings['category_id'] ?? 0);
-            $category = $categoryId > 0
-                ? Category::query()->active()->select(['id', 'name', 'slug', 'color', 'translations'])->find($categoryId)
-                : null;
+            'category_posts' => $data = [
+                ...$data,
+                ...self::resolveCategoryPostsWidget((int) ($settings['category_id'] ?? 0), $limit, $locale),
+            ],
 
-            if ($category) {
-                $data['category'] = [
-                    'id' => $category->id,
-                    'name' => $category->translated('name', $locale),
-                    'color' => $category->color,
-                    'url' => route('category.show', $category->slug),
-                ];
+            'post' => $data['post'] = ($post = $postMap->get((int) ($settings['post_id'] ?? 0)))
+                ? PostPresenter::summary($post, $locale)
+                : null,
 
-                $data['posts'] = Post::query()
-                    ->summaryColumns()
-                    ->forLocale($locale)
-                    ->with(self::POST_CARD_RELATIONS)
-                    ->whereIn('category_id', $category->descendantIds())
-                    ->latestPublished()
-                    ->take(max(1, min($limit, 24)))
-                    ->get()
-                    ->map(fn (Post $post) => PostPresenter::summary($post, $locale))
-                    ->all();
-            } else {
-                $data['category'] = null;
-                $data['posts'] = [];
-            }
-        }
+            'image' => $data['image'] = self::resolveImageWidget($settings, $data['title'], $mediaMap),
 
-        if ($widget->type === 'post') {
-            $postId = (int) ($settings['post_id'] ?? 0);
-            $post = $postId > 0
-                ? Post::query()
-                    ->summaryColumns()
-                    ->published()
-                    ->with(['category', 'cover'])
-                    ->find($postId)
-                : null;
-
-            $data['post'] = $post ? PostPresenter::summary($post) : null;
-        }
-
-        if ($widget->type === 'image') {
-            $mediaId = (int) ($settings['media_id'] ?? 0);
-            $media = $mediaId > 0 ? Media::query()->find($mediaId) : null;
-            $url = $media?->url ?? ($settings['image_url'] ?? null);
-
-            $data['image'] = $url ? [
-                'url' => $url,
-                'alt' => $media?->alt_text ?: $data['title'],
-                'link_url' => $settings['link_url'] ?? null,
-                'caption' => $settings['caption'] ?? null,
-            ] : null;
-        }
-
-        if ($widget->type === 'categories') {
-            $data['categories'] = Category::query()
+            'categories' => $data['categories'] = Category::query()
                 ->active()
                 ->whereNull('parent_id')
                 ->ordered()
@@ -455,11 +433,9 @@ class SiteData
                     'posts_count' => $category->posts_count,
                     'url' => route('category.show', $category->slug),
                 ])
-                ->all();
-        }
+                ->all(),
 
-        if ($widget->type === 'tags') {
-            $data['tags'] = Tag::query()
+            'tags' => $data['tags'] = Tag::query()
                 ->forLocale($locale)
                 ->select(['id', 'name', 'slug'])
                 ->withCount(['posts' => fn ($query) => $query->forLocale($locale)->published()])
@@ -473,10 +449,80 @@ class SiteData
                     'posts_count' => $tag->posts_count,
                     'url' => route('tag.show', $tag->slug),
                 ])
-                ->all();
-        }
+                ->all(),
+
+            default => null,
+        };
 
         return $data;
+    }
+
+    /**
+     * @return array{category: array<string, mixed>|null, posts: array<int, array<string, mixed>>}
+     */
+    protected static function resolveCategoryPostsWidget(int $categoryId, int $limit, string $locale): array
+    {
+        $cat = self::categoryMap()[$categoryId] ?? null;
+
+        if (! $cat || ! $cat['is_active']) {
+            return ['category' => null, 'posts' => []];
+        }
+
+        return [
+            'category' => [
+                'id' => $cat['id'],
+                'name' => self::resolveLocalized($cat['name'], $cat['translations'], 'name', $locale),
+                'color' => $cat['color'],
+                'url' => route('category.show', $cat['slug']),
+            ],
+            'posts' => Post::query()
+                ->summaryColumns()
+                ->forLocale($locale)
+                ->with(self::POST_CARD_RELATIONS)
+                ->whereIn('category_id', self::categoryDescendantIds($cat['id']))
+                ->latestPublished()
+                ->take(max(1, min($limit, 24)))
+                ->get()
+                ->map(fn (Post $post) => PostPresenter::summary($post, $locale))
+                ->all(),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $settings
+     * @param  Collection<int, Media>  $mediaMap
+     * @return array<string, mixed>|null
+     */
+    protected static function resolveImageWidget(array $settings, mixed $fallbackAlt, Collection $mediaMap): ?array
+    {
+        $media = $mediaMap->get((int) ($settings['media_id'] ?? 0));
+        $url = $media instanceof Media ? $media->url : ($settings['image_url'] ?? null);
+
+        if (! is_string($url) || $url === '') {
+            return null;
+        }
+
+        return [
+            'url' => $url,
+            'alt' => $media?->alt_text ?: $fallbackAlt,
+            'link_url' => $settings['link_url'] ?? null,
+            'caption' => $settings['caption'] ?? null,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $translations
+     */
+    protected static function resolveLocalized(string $fallback, ?array $translations, string $field, string $locale): string
+    {
+        if ($locale !== 'lo') {
+            $localized = data_get($translations, "{$locale}.{$field}");
+            if (is_string($localized) && trim($localized) !== '') {
+                return $localized;
+            }
+        }
+
+        return $fallback;
     }
 
     /**
@@ -484,10 +530,18 @@ class SiteData
      *
      * @param  array<int, int|string>  $ids
      */
-    public static function batchReorder(string $table, array $ids): void
-    {
-        if (! in_array($table, ['categories', 'menus', 'widgets', 'incident_categories'], true)) {
+    public static function batchReorder(
+        string $table,
+        array $ids,
+        ?string $scopeColumn = null,
+        ?int $scopeValue = null,
+    ): void {
+        if (! in_array($table, ['categories', 'menus', 'widgets', 'incident_categories', 'post_images'], true)) {
             throw new InvalidArgumentException("Unsupported reorder table: {$table}");
+        }
+
+        if ($scopeColumn !== null && ! in_array($scopeColumn, ['post_id'], true)) {
+            throw new InvalidArgumentException("Unsupported scope column: {$scopeColumn}");
         }
 
         $orderedIds = array_values(array_unique(array_map('intval', $ids)));
@@ -505,10 +559,16 @@ class SiteData
 
         $placeholders = implode(', ', array_fill(0, count($orderedIds), '?'));
         $bindings = [...$bindings, ...$orderedIds];
+        $scopeSql = '';
 
-        DB::transaction(function () use ($table, $cases, $placeholders, $bindings): void {
+        if ($scopeColumn !== null && $scopeValue !== null) {
+            $scopeSql = " AND {$scopeColumn} = ?";
+            $bindings[] = $scopeValue;
+        }
+
+        DB::transaction(function () use ($table, $cases, $placeholders, $scopeSql, $bindings): void {
             DB::update(
-                "UPDATE {$table} SET sort_order = CASE id ".implode(' ', $cases)." ELSE sort_order END WHERE id IN ({$placeholders})",
+                "UPDATE {$table} SET sort_order = CASE id ".implode(' ', $cases)." ELSE sort_order END WHERE id IN ({$placeholders}){$scopeSql}",
                 $bindings,
             );
         });

@@ -23,7 +23,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { confirmDelete } from '@/lib/confirmDialog';
-import { collectFieldErrors } from '@/lib/url';
+import { collectFieldErrors, formatBytes } from '@/lib/url';
 import type { Paginated } from '@/types';
 
 defineOptions({
@@ -90,12 +90,6 @@ const editForm = useForm({
     name: '',
     alt_text: '',
 });
-
-function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 function search(): void {
     router.get(

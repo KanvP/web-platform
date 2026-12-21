@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasTranslations;
 use App\Support\SiteData;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -22,6 +23,8 @@ use Illuminate\Support\Carbon;
  */
 class Widget extends Model
 {
+    use HasTranslations;
+
     protected $fillable = [
         'title',
         'type',
@@ -50,21 +53,6 @@ class Widget extends Model
             'settings' => 'array',
             'translations' => 'array',
         ];
-    }
-
-    public function translated(string $field, ?string $locale = null): ?string
-    {
-        $locale = $locale ?? app()->getLocale();
-        if ($locale !== 'lo') {
-            $value = data_get($this->translations, "{$locale}.{$field}");
-            if (is_string($value) && trim($value) !== '') {
-                return $value;
-            }
-        }
-
-        $fallback = $this->getAttribute($field);
-
-        return is_string($fallback) ? $fallback : null;
     }
 
     /**

@@ -12,6 +12,7 @@ use App\Support\SiteData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -116,11 +117,7 @@ class WidgetController extends Controller
             'ids.*' => ['integer', 'exists:widgets,id'],
         ]);
 
-        foreach (array_values($data['ids']) as $index => $id) {
-            Widget::query()
-                ->whereKey($id)
-                ->update(['sort_order' => $index + 1]);
-        }
+        SiteData::batchReorder('widgets', $data['ids']);
 
         SiteData::flushCache();
 
@@ -152,17 +149,12 @@ class WidgetController extends Controller
             'category_id' => ['nullable', 'integer', 'exists:categories,id'],
             'post_id' => ['nullable', 'integer', 'exists:posts,id'],
             'media_id' => ['nullable', 'integer', 'exists:media,id'],
-            'image_file' => ['nullable', 'image', 'max:5120'],
+            'image_file' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp,gif', 'max:5120'],
             'link_url' => ['nullable', 'string', 'max:500'],
             'caption' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $translations = collect(['en', 'zh', 'vi'])->mapWithKeys(fn (string $lang) => [
-            $lang => [
-                'title' => trim((string) data_get($data, "translations.{$lang}.title", '')),
-                'content' => HtmlSanitizer::clean(data_get($data, "translations.{$lang}.content")),
-            ],
-        ])->all();
+        $translations = Widget::normalizeTranslations($data['translations'] ?? [], ['title', 'content'], ['content']);
 
         $settings = ['limit' => $data['limit'] ?? 6];
 
@@ -179,21 +171,15 @@ class WidgetController extends Controller
                 ? (int) $data['media_id']
                 : ($widget?->settings['media_id'] ?? null);
 
-            if ($request->hasFile('image_file')) {
-                $file = $request->file('image_file');
-                $path = $file->store('media/'.now()->format('Y/m'), 'public');
-                $originalName = $file->getClientOriginalName();
-
-                $media = Media::query()->create([
-                    'user_id' => $request->user()?->id,
-                    'name' => pathinfo($originalName, PATHINFO_FILENAME) ?: $data['title'],
-                    'file_name' => $originalName,
-                    'path' => $path,
-                    'disk' => 'public',
-                    'mime_type' => $file->getClientMimeType(),
-                    'size' => $file->getSize() ?: 0,
-                    'alt_text' => $data['title'],
-                ]);
+            $imageFile = $request->file('image_file');
+            if ($imageFile instanceof UploadedFile) {
+                $media = Media::storeUploaded(
+                    $imageFile,
+                    $request->user()?->id,
+                    $data['title'],
+                    'media/'.now()->format('Y/m'),
+                    $data['title'],
+                );
 
                 $mediaId = $media->id;
             }

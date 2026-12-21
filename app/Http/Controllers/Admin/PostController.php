@@ -11,7 +11,7 @@ use App\Models\PostAttachment;
 use App\Models\PostImage;
 use App\Models\Tag;
 use App\Support\HtmlSanitizer;
-use App\Support\SafeUrl;
+use App\Support\SiteData;
 use App\Support\Slugger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -22,7 +22,6 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
-use RuntimeException;
 use Throwable;
 
 class PostController extends Controller
@@ -521,10 +520,10 @@ class PostController extends Controller
             }
         }
 
-        // Apply custom drag-and-drop order if provided
+        // Apply custom drag-and-drop order in a single batched query if provided
         $orderTokens = $request->input('gallery_order', []);
         if (is_array($orderTokens) && $orderTokens !== []) {
-            $position = 1;
+            $orderedIds = [];
             foreach ($orderTokens as $token) {
                 if (! is_string($token) || ! str_contains($token, ':')) {
                     continue;
@@ -539,10 +538,12 @@ class PostController extends Controller
                 };
 
                 if ($imageId) {
-                    $post->images()
-                        ->whereKey($imageId)
-                        ->update(['sort_order' => $position++]);
+                    $orderedIds[] = $imageId;
                 }
+            }
+
+            if ($orderedIds !== []) {
+                SiteData::batchReorder('post_images', $orderedIds, 'post_id', (int) $post->id);
             }
         }
     }
@@ -552,23 +553,9 @@ class PostController extends Controller
      */
     protected function storeUploadedMedia(UploadedFile $file, ?int $userId, ?string $altText, array &$uploadedPaths): Media
     {
-        $path = $file->store('media', 'public');
-        if (! is_string($path) || $path === '') {
-            throw new RuntimeException('Failed to store uploaded file.');
-        }
+        $media = Media::storeUploaded($file, $userId, $altText);
+        $uploadedPaths[] = (string) $media->path;
 
-        $uploadedPaths[] = $path;
-        $originalName = SafeUrl::sanitizeFileName($file->getClientOriginalName(), 'media');
-        $baseName = Str::limit(pathinfo($originalName, PATHINFO_FILENAME) ?: 'media', 255, '');
-
-        return Media::query()->create([
-            'user_id' => $userId,
-            'name' => $baseName,
-            'file_name' => $originalName,
-            'path' => $path,
-            'mime_type' => $file->getMimeType(),
-            'size' => $file->getSize() ?: 0,
-            'alt_text' => $altText,
-        ]);
+        return $media;
     }
 }

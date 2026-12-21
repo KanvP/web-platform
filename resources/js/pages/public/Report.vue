@@ -18,7 +18,7 @@ import {
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import InputError from '@/components/InputError.vue';
 import { useI18n } from '@/lib/i18n';
-import { collectFieldErrors } from '@/lib/url';
+import { collectFieldErrors, formatBytes } from '@/lib/url';
 
 interface TrackedReport {
     reference_code: string;
@@ -119,12 +119,6 @@ function statusClass(status: string): string {
 
 function categoryLabel(code: string): string {
     return props.categories.find((c) => c.slug === code)?.name ?? code;
-}
-
-function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function addFiles(files: FileList | File[]): void {
